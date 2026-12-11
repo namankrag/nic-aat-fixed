@@ -541,9 +541,10 @@ def test_concurrent_pdf_builds_all_return_200():
     try:
         barrier = Barrier(4)
 
-        def fetch(_index):
+        def fetch(index):
             barrier.wait(timeout=30)
-            return asgi_request("GET", "/api/v1/jobs/conc/report.pdf")
+            lang = ("en", "hi", "kn", "en")[index]
+            return asgi_request("GET", f"/api/v1/jobs/conc/report.pdf?lang={lang}")
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(fetch, range(4)))
@@ -659,6 +660,57 @@ def test_report_pdf_cache_keys_on_author_and_institution(monkeypatch):
         assert status == 200
         assert len(calls) == 2
         assert calls[-1] == ("Bob", "")
+    finally:
+        with service.LOCK:
+            service.JOBS.clear()
+            service.JOBS.update(old_jobs)
+            service.PDF_CACHE.clear()
+
+
+def test_report_pdf_cache_keys_on_language(monkeypatch):
+    """PDF i18n: lang is part of the cache key and filename; unknown lang
+    falls back to English instead of erroring the download."""
+    import report.pdf_report as pdf_report
+
+    calls = []
+
+    def capture(cfg, results, author="", institution="", lang="en"):
+        calls.append(lang)
+        return b"%PDF-test"
+
+    monkeypatch.setattr(pdf_report, "build_report", capture)
+    cfg = ExperimentConfig(func_key="sphere", dim=2, pop_size=4, max_iter=5, runs=1)
+    df = pd.DataFrame([{"algorithm": "SSA", "run": 1, "final_best": 1.0}])
+    record = {"cfg": cfg, "df": df, "curves": {"SSA": [], "HHO": []}, "job_id": "job-lang"}
+    with service.LOCK:
+        old_jobs = service.JOBS.copy()
+        service.JOBS.clear()
+        service.PDF_CACHE.clear()
+        service.JOBS["job-lang"] = {"id": "job-lang", "state": "complete", "record": record,
+                                    "result": {"ready": True}}
+    try:
+        status, headers, _ = asgi_request("GET", "/api/v1/jobs/job-lang/report.pdf")
+        assert status == 200
+        assert headers["content-disposition"].endswith('filename="SSA_vs_HHO_report.pdf"')
+        assert calls == ["en"]
+        # Hindi after English: must rebuild, not serve cached English bytes.
+        status, headers, _ = asgi_request("GET", "/api/v1/jobs/job-lang/report.pdf?lang=hi")
+        assert status == 200
+        assert headers["content-disposition"].endswith('filename="SSA_vs_HHO_report_hi.pdf"')
+        assert calls == ["en", "hi"]
+        # Repeat Hindi: served from cache, no rebuild.
+        status, headers, _ = asgi_request("GET", "/api/v1/jobs/job-lang/report.pdf?lang=hi")
+        assert status == 200
+        assert headers["content-disposition"].endswith('filename="SSA_vs_HHO_report_hi.pdf"')
+        assert len(calls) == 2
+        # Kannada filename; unknown language falls back to English.
+        status, headers, _ = asgi_request("GET", "/api/v1/jobs/job-lang/report.pdf?lang=kn")
+        assert status == 200
+        assert headers["content-disposition"].endswith('filename="SSA_vs_HHO_report_kn.pdf"')
+        status, headers, _ = asgi_request("GET", "/api/v1/jobs/job-lang/report.pdf?lang=xx")
+        assert status == 200
+        assert headers["content-disposition"].endswith('filename="SSA_vs_HHO_report.pdf"')
+        assert calls == ["en", "hi", "kn"]
     finally:
         with service.LOCK:
             service.JOBS.clear()

@@ -60,3 +60,9 @@ The empty private repo must be created outside the connector — e.g. the parent
 - Pre-push: remote head 33fcfab3 matched sync record (3 entries); 5 new WAVEP*-NOTES-PERF.md confirmed absent remotely; no divergence.
 - Verified on GitHub: head is 4fc94e2e; frontend/app.js (adaptive threshold), render.yaml (region: singapore), frontend/index.html (app.js?v=3.4) byte-identical to local.
 - Sync record now 4 entries. Render redeploy check left to parent (Oregon nic-aat + Singapore nic-aat-sg auto-deploy from this repo).
+
+## i18n push — 2026-12-11
+- Pushed English/Hindi/Kannada static packs (Sarvam) + topbar language switcher to namankrag/nic-aat-fixed main as 524461d346d3a02f9cbc71b239ad9e3b34949d5b (65 UTF-8 files; 7 PNG screenshots excluded; i18n-translate-report.json kept out of tree).
+- Pre-push: remote head 4fc94e2e matched sync record; 5 new paths (frontend/i18n/{en,hi,kn}.json, WAVEI1/I2 notes) confirmed absent remotely.
+- Verified on GitHub: hi.json/kn.json present with Devanagari/Kannada content; app.js I18N_PACKS_AVAILABLE = { en: true, hi: true, kn: true }.
+- Singapore service nic-aat-sg auto-deploys from main; live verification by parent agent.

@@ -1,6 +1,7 @@
 """NIC AAT local web app: FastAPI routes plus the research workspace API."""
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 import os
@@ -36,10 +37,10 @@ JOBS: dict[str, dict] = {}
 JOB_IDEMPOTENCY: dict[str, tuple[str, dict]] = {}
 SIMULATIONS: dict[str, dict] = {}
 RESULTS: dict[str, dict] = {}
-# P2-77: cache of built PDFs, keyed by (job_id, author, institution).
+# P2-77: cache of built PDFs, keyed by (job_id, author, institution, lang).
 # A job id is unique per run and a completed job's record never changes,
 # so a cached PDF stays valid until the job itself is evicted.
-PDF_CACHE: dict[tuple[str, str, str], bytes] = {}
+PDF_CACHE: dict[tuple[str, str, str, str], bytes] = {}
 
 FORMULAS = {
     "sphere": "f(x) = Σ xᵢ²",
@@ -614,7 +615,7 @@ def job_csv(job_id: str):
 
 
 @jobs_router.get("/{job_id}/report.pdf")
-def job_report(job_id: str, author: str = "", institution: str = ""):
+def job_report(job_id: str, author: str = "", institution: str = "", lang: str = "en"):
     with LOCK:
         job = JOBS.get(job_id)
         if not job:
@@ -627,14 +628,19 @@ def job_report(job_id: str, author: str = "", institution: str = ""):
 
     author = author[:160]
     institution = institution[:200]
-    # P2-77: same job + same author/institution = identical PDF; serve the
-    # cached bytes instead of rebuilding all Matplotlib figures.
-    cache_key = (job_id, author, institution)
+    # PDF follows the website language; unknown/absent values fall back to
+    # English silently (this is a browser-navigation download, so an error
+    # page would replace the file with raw JSON).
+    lang = lang if lang in ("en", "hi", "kn") else "en"
+    filename = "SSA_vs_HHO_report.pdf" if lang == "en" else f"SSA_vs_HHO_report_{lang}.pdf"
+    # P2-77: same job + same author/institution/lang = identical PDF; serve
+    # the cached bytes instead of rebuilding all Matplotlib figures.
+    cache_key = (job_id, author, institution, lang)
     with LOCK:
         cached = PDF_CACHE.get(cache_key)
     if cached is not None:
         return Response(cached, media_type="application/pdf", headers={
-            "Content-Disposition": 'attachment; filename="SSA_vs_HHO_report.pdf"'
+            "Content-Disposition": f'attachment; filename="{filename}"'
         })
     # C2: build the report from the requesting job's own study only.
     # RESULTS holds every job's study (keyed by job id); pulling all of
@@ -646,7 +652,12 @@ def job_report(job_id: str, author: str = "", institution: str = ""):
         # C1: serialize builds — Matplotlib's mathtext cache is not
         # thread-safe, and overlapping builds all 500'd.
         with PDF_BUILD_LOCK:
-            pdf = build_report(record["cfg"], all_results, author=author, institution=institution)
+            # Pass lang only when the renderer accepts it (parallel wave
+            # adds the keyword); inspect avoids masking internal TypeErrors.
+            build_kwargs = {"author": author, "institution": institution}
+            if "lang" in inspect.signature(build_report).parameters:
+                build_kwargs["lang"] = lang
+            pdf = build_report(record["cfg"], all_results, **build_kwargs)
     except Exception as exc:
         logger.exception("PDF report build failed for job %s", job_id)
         raise HTTPException(
@@ -659,7 +670,7 @@ def job_report(job_id: str, author: str = "", institution: str = ""):
         while len(PDF_CACHE) > MAX_STORED_JOBS:
             PDF_CACHE.pop(next(iter(PDF_CACHE)))
     return Response(pdf, media_type="application/pdf", headers={
-        "Content-Disposition": 'attachment; filename="SSA_vs_HHO_report.pdf"'
+        "Content-Disposition": f'attachment; filename="{filename}"'
     })
 
 

@@ -187,7 +187,7 @@
      applyStaticLanguage swaps text/attributes and restores the stored
      English originals for keys a pack does not cover. */
   var LANG_KEY = "nic-lab-lang";
-  var I18N_VERSION = "2";
+  var I18N_VERSION = "3";
   /* Packs shipped so far: English (inline catalogue), Hindi and Kannada
      (frontend/i18n/hi.json, kn.json, translated via Sarvam). Bump
      I18N_VERSION whenever a pack changes so immutable cache serves fresh. */
@@ -1980,7 +1980,7 @@
   }
   function downloadReport() {
     if(!state.jobId){notify(t("reports.runBeforeReport"),true);return;}
-    var params=new URLSearchParams({author:$("#report-author").value,institution:$("#report-institution").value});
+    var params=new URLSearchParams({author:$("#report-author").value,institution:$("#report-institution").value,lang:state.lang});
     notify(t("reports.buildingReport"));
     window.location.href="/api/v1/jobs/"+state.jobId+"/report.pdf?"+params.toString();
   }
