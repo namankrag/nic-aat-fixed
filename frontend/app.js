@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchBusy: false, batchToken: 0, batchPromise: null, pausing: false, simulationEpoch: 0, transition: null, simTrails: [] };
+  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchesInFlight: 0, batchPromises: [], batchToken: 0, batchRttMs: null, pausing: false, simulationEpoch: 0, transition: null, simTrails: [], clockIter: 0, clockTime: 0, clockDur: 36, playPos: 0, lastDrawnPos: null, sim3dInteractUntil: 0 };
   var PENDING_SUBMISSION_STORAGE_KEY = "nic-lab-pending-submit";
   /* 3D Phase 1b: 2D/3D toggle for the benchmark landscapes (2D default).
      The choice is persisted under its own localStorage key — never inside
@@ -16,6 +16,123 @@
   var SIM3D_MODE_KEY = "nic-lab-sim-mode";
   var sim3dHandle = null; /* {handle, key, low, high, dim, algorithm} | null */
   var sim3dFailed = false; /* a create() returning null disables 3D for the session */
+  /* Fix P2-LAZY: the Three.js stack (three.min.js + OrbitControls +
+     landscape3d/sim3d, ~173 KB wire = 80% of first load) is no longer
+     in index.html. It is injected dynamically, in dependency order,
+     the first time 3D is actually wanted: a 3D toggle click, or
+     entering Benchmarks/Simulation with a persisted 3D preference.
+     The ?v= URLs are unchanged, so the immutable 1-year cache from
+     P1-B still applies and repeat toggles are instant. A failed load
+     (offline) falls back to 2D with a note; the cached promise is
+     dropped so the next explicit 3D toggle click retries. */
+  var threeStackPromises = { base: null, landscape: null, sim: null };
+  var landscape3dLoading = false, sim3dLoading = false;
+  var landscape3dLoadFailed = false, sim3dLoadFailed = false;
+  var webglProbe = null; /* null = not probed yet */
+  function webglAvailable() {
+    if (webglProbe !== null) return webglProbe;
+    try {
+      var c = document.createElement("canvas");
+      var ctx = c.getContext("webgl") || c.getContext("experimental-webgl");
+      webglProbe = Boolean(ctx);
+      /* Free the probe context immediately — browsers cap live WebGL
+         contexts and the real surfaces will need theirs. */
+      if (ctx) {
+        var lose = ctx.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      }
+    } catch (err) { webglProbe = false; }
+    return webglProbe;
+  }
+  function loadScriptOnce(src) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      script.src = src;
+      script.onload = function () { resolve(); };
+      script.onerror = function () {
+        script.remove();
+        reject(new Error("Could not load " + src));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  function ensureThreeBase() {
+    if (window.THREE && window.THREE.OrbitControls) return Promise.resolve();
+    if (!threeStackPromises.base) {
+      threeStackPromises.base = loadScriptOnce("/vendor/three.min.js?v=r128")
+        .then(function () { return loadScriptOnce("/vendor/OrbitControls.js?v=r128"); })
+        .catch(function (err) { threeStackPromises.base = null; throw err; });
+    }
+    return threeStackPromises.base;
+  }
+  function ensure3DModule(kind) {
+    var globalName = kind === "landscape" ? "Landscape3D" : "Sim3D";
+    if (window[globalName]) return Promise.resolve();
+    if (!threeStackPromises[kind]) {
+      var src = kind === "landscape" ? "/landscape3d.js?v=3.3" : "/sim3d.js?v=3.3";
+      threeStackPromises[kind] = ensureThreeBase()
+        .then(function () { return loadScriptOnce(src); })
+        .then(function () {
+          if (!window[globalName]) throw new Error(globalName + " did not initialise");
+        })
+        .catch(function (err) { threeStackPromises[kind] = null; throw err; });
+    }
+    return threeStackPromises[kind];
+  }
+  /* Kick off (or join) the landscape 3D load. `explicit` is true for a
+     toggle click, which always retries after a failure; automatic
+     triggers (persisted preference, re-render) do not retry a failed
+     load on their own. Resolves true when the module is ready. */
+  function ensureLandscape3D(explicit) {
+    if (window.Landscape3D) return Promise.resolve(true);
+    if (landscape3dLoadFailed && !explicit) return Promise.resolve(false);
+    if (explicit) landscape3dLoadFailed = false;
+    if (!landscape3dLoading) {
+      landscape3dLoading = true;
+      applyLandscapeModeUI();
+    }
+    return ensure3DModule("landscape").then(function () {
+      landscape3dLoading = false;
+      landscape3dLoadFailed = false;
+      applyLandscapeModeUI();
+      if (getLandscapeMode() === "3d"
+          && $("#view-benchmarks").classList.contains("is-visible")) {
+        renderBenchmarkFeature(currentBenchmark());
+      }
+      return true;
+    }).catch(function () {
+      landscape3dLoading = false;
+      landscape3dLoadFailed = true;
+      applyLandscapeModeUI();
+      notify("3D could not be loaded — check your connection and tap 3D to retry.", true);
+      return false;
+    });
+  }
+  function ensureSim3D(explicit) {
+    if (window.Sim3D) return Promise.resolve(true);
+    if (sim3dLoadFailed && !explicit) return Promise.resolve(false);
+    if (explicit) sim3dLoadFailed = false;
+    if (!sim3dLoading) {
+      sim3dLoading = true;
+      applySimModeUI();
+    }
+    return ensure3DModule("sim").then(function () {
+      sim3dLoading = false;
+      sim3dLoadFailed = false;
+      applySimModeUI();
+      if (state.snapshot
+          && $("#view-simulation").classList.contains("is-visible")) {
+        drawSimulation();
+      }
+      return true;
+    }).catch(function () {
+      sim3dLoading = false;
+      sim3dLoadFailed = true;
+      applySimModeUI();
+      notify("3D could not be loaded — check your connection and tap 3D to retry.", true);
+      return false;
+    });
+  }
   var jobStorageSyncTimer = null;
   var $ = function (selector, root) { return (root || document).querySelector(selector); };
   var $$ = function (selector, root) { return Array.from((root || document).querySelectorAll(selector)); };
@@ -242,7 +359,14 @@
     if (previousView && previousView.id === "view-benchmarks" && name !== "benchmarks") disposeLandscape3D();
     if (previousView && previousView.id === "view-simulation" && name !== "simulation") disposeSim3D();
     if (name === "benchmarks") {
+      /* P2-LAZY: persisted 3D preference loads the stack on entry. */
+      if (getLandscapeMode() === "3d" && landscapeSupported()) ensureLandscape3D(false);
       renderBenchmarkFeature(currentBenchmark());
+    }
+    if (name === "simulation" && getSimMode() === "3d" && sim3dSupported()) {
+      /* P2-LAZY: persisted 3D preference loads the stack on entry,
+         even before the first snapshot arrives. */
+      ensureSim3D(false);
     }
     if (name === "insights" && state.result) renderChart(state.result.curves);
     if ((!options || options.focus !== false) && previousView !== view) $("#main").focus({ preventScroll: true });
@@ -503,7 +627,13 @@
      Benchmarks page only. */
   function landscapeSupported() {
     if (landscape3dFailed) return false;
-    return Boolean(window.Landscape3D && window.Landscape3D.isSupported && window.Landscape3D.isSupported());
+    /* P2-LAZY: before the stack loads, "supported" means WebGL exists
+       (cheap probe) so the 3D button stays enabled; once loaded, the
+       module's own check is authoritative. */
+    if (window.Landscape3D && window.Landscape3D.isSupported) {
+      return Boolean(window.Landscape3D.isSupported());
+    }
+    return webglAvailable();
   }
   function getLandscapeMode() {
     var saved = null;
@@ -517,16 +647,26 @@
     if (btn2d) btn2d.setAttribute("aria-pressed", mode === "2d" ? "true" : "false");
     if (btn3d) {
       btn3d.setAttribute("aria-pressed", mode === "3d" ? "true" : "false");
-      btn3d.disabled = !supported;
+      btn3d.disabled = !supported || landscape3dLoading;
+      btn3d.textContent = landscape3dLoading ? "3D…" : "3D";
+      btn3d.setAttribute("aria-busy", landscape3dLoading ? "true" : "false");
       btn3d.title = supported ? "" : "3D needs WebGL, which this browser can't provide";
     }
     var note = $("#benchmark-section-note");
-    if (note) note.textContent = mode === "3d" && supported
+    if (note) note.textContent = mode === "3d" && supported && window.Landscape3D
       ? "Interactive 3D surfaces · drag the large landscape to rotate · measured runs use all dimensions"
       : "Illustrative 2D slices · measured runs use all dimensions";
     var webglNote = $("#landscape-webgl-note");
-    if (webglNote) webglNote.hidden = supported;
-    var show3d = mode === "3d" && supported;
+    if (webglNote) {
+      if (landscape3dLoadFailed) {
+        webglNote.hidden = false;
+        webglNote.textContent = "3D could not be loaded — check your connection and tap 3D to retry. Landscapes stay in 2D.";
+      } else {
+        webglNote.hidden = supported;
+        webglNote.textContent = "3D surfaces need WebGL — this browser can’t provide it, so landscapes stay in 2D.";
+      }
+    }
+    var show3d = mode === "3d" && supported && Boolean(window.Landscape3D);
     var axisX = $("#feature-axis-x"), axisY = $("#feature-axis-y"), hint3d = $("#feature-3d-hint");
     if (axisX) axisX.hidden = show3d;
     if (axisY) axisY.hidden = show3d;
@@ -539,6 +679,10 @@
     if (mode === "2d") disposeLandscape3D();
     applyLandscapeModeUI();
     announce(mode === "3d" ? "3D landscape view on." : "2D landscape view on.");
+    /* P2-LAZY: first 3D toggle fetches the stack (explicit click, so
+       it also retries after an earlier load failure); the success
+       handler re-renders. Until then the 2D surfaces stay up. */
+    if (mode === "3d" && !window.Landscape3D) ensureLandscape3D(true);
     if ($("#view-benchmarks").classList.contains("is-visible")) renderBenchmarkFeature(currentBenchmark());
   }
   function wireLandscapeToggle() {
@@ -555,7 +699,16 @@
   function renderLandscapeSurface(id, host, canvas, key, low, high, grid) {
     var record = landscape3dHandles.get(id);
     var want3d = getLandscapeMode() === "3d" && landscapeSupported()
+      && Boolean(window.Landscape3D)
       && $("#view-benchmarks").classList.contains("is-visible");
+    /* P2-LAZY: persisted 3D preference but stack not fetched yet —
+       start the load and paint 2D meanwhile; the load handler
+       re-renders in 3D. A failed load is not auto-retried here. */
+    if (!want3d && getLandscapeMode() === "3d" && landscapeSupported()
+        && !window.Landscape3D
+        && $("#view-benchmarks").classList.contains("is-visible")) {
+      ensureLandscape3D(false);
+    }
     if (!want3d) {
       if (record) { record.handle.dispose(); landscape3dHandles.delete(id); }
       if (host) host.hidden = true;
@@ -598,7 +751,11 @@
   }
   function sim3dSupported() {
     if (sim3dFailed) return false;
-    return Boolean(window.Sim3D && window.Sim3D.isSupported && window.Sim3D.isSupported());
+    /* P2-LAZY: see landscapeSupported — probe WebGL before load. */
+    if (window.Sim3D && window.Sim3D.isSupported) {
+      return Boolean(window.Sim3D.isSupported());
+    }
+    return webglAvailable();
   }
   function getSimMode() {
     var saved = null;
@@ -614,7 +771,7 @@
        runs on every page load (even /overview), and a 3D render into the
        hidden simulation stage would leave a live canvas behind. This
        mirrors renderLandscapeSurface's is-visible guard. */
-    return getSimMode() === "3d" && sim3dAvailable()
+    return getSimMode() === "3d" && sim3dAvailable() && Boolean(window.Sim3D)
       && $("#view-simulation").classList.contains("is-visible");
   }
   function applySimModeUI() {
@@ -627,7 +784,9 @@
       btn3d.setAttribute("aria-pressed", mode === "3d" ? "true" : "false");
       /* No snapshot yet: allow choosing 3D — the first 3D-capable frame
          enables it, and a d>3 frame falls back to 2D with a note. */
-      btn3d.disabled = !supported || (state.snapshot && dim !== 2 && dim !== 3);
+      btn3d.disabled = !supported || sim3dLoading || (state.snapshot && dim !== 2 && dim !== 3);
+      btn3d.textContent = sim3dLoading ? "3D…" : "3D";
+      btn3d.setAttribute("aria-busy", sim3dLoading ? "true" : "false");
       btn3d.title = !supported ? "3D needs WebGL, which this browser can't provide"
         : (state.snapshot && dim !== 2 && dim !== 3) ? "3D is available for 2- and 3-dimensional searches"
         : "";
@@ -637,12 +796,15 @@
       if (!supported) {
         note.hidden = false;
         note.textContent = "3D needs WebGL — this browser can't provide it, so the simulation stays in 2D.";
+      } else if (sim3dLoadFailed) {
+        note.hidden = false;
+        note.textContent = "3D could not be loaded — check your connection and tap 3D to retry. The simulation stays in 2D.";
       } else if (state.snapshot && dim !== 2 && dim !== 3) {
         var cfgDim = state.config && Number.isFinite(Number(state.config.dim)) ? Number(state.config.dim) : null;
         note.hidden = false;
         note.textContent = "3D is available for 2- and 3-dimensional searches — this one runs in "
           + (cfgDim ? cfgDim + " dimensions" : "more than 3 dimensions") + ", so it stays in 2D.";
-      } else if (mode === "3d") {
+      } else if (mode === "3d" && window.Sim3D) {
         note.hidden = false;
         note.textContent = dim === 3
           ? "3D · agents at (x₁, x₂, x₃), colour = fitness · drag to rotate · scroll to zoom"
@@ -670,6 +832,10 @@
     if (mode === "2d") disposeSim3D();
     applySimModeUI();
     announce(mode === "3d" ? "3D simulation view on." : "2D simulation view on.");
+    /* P2-LAZY: first 3D toggle fetches the stack (explicit click, so
+       it also retries after an earlier load failure); the success
+       handler redraws. Until then the 2D canvas stays up. */
+    if (mode === "3d" && !window.Sim3D) ensureSim3D(true);
     if (state.snapshot) drawSimulation();
   }
   function wireSimToggle() {
@@ -682,6 +848,24 @@
       resetSim3DView();
       announce("3D view reset to the default angle.");
     });
+    /* Fix P1-A: the draw loop now skips redraws when nothing changed,
+       but OrbitControls damping only advances on controls.update()
+       (inside setFrame). While the user orbits — plus a short damping
+       tail after release — keep the frame loop drawing so the camera
+       stays smooth even when playback is paused or starved. */
+    var host3d = $("#simulation-3d");
+    if (host3d) {
+      var markInteract = function (tailMs) {
+        state.sim3dInteractUntil = performance.now() + tailMs;
+        if (state.snapshot) scheduleSimulationFrame();
+      };
+      host3d.addEventListener("pointerdown", function () { markInteract(1200); });
+      host3d.addEventListener("pointermove", function (e) { if (e.buttons) markInteract(1200); });
+      host3d.addEventListener("pointerup", function () { markInteract(900); });
+      host3d.addEventListener("wheel", function () { markInteract(900); }, { passive: true });
+      host3d.addEventListener("touchstart", function () { markInteract(1200); }, { passive: true });
+      host3d.addEventListener("touchend", function () { markInteract(900); }, { passive: true });
+    }
   }
   /* Fix D: restore the default 3D camera orientation. No-op without a
      live 3D handle (2D mode, or no simulation yet). */
@@ -1044,13 +1228,18 @@
     $("#sim-benchmark").disabled=state.simulationBusy;
     $("#benchmark-select").disabled=state.simulationBusy;
     $$(".benchmark-card").forEach(function(card){card.disabled=state.simulationBusy;});
-    $("#sim-step").disabled=!ready||Boolean(state.snapshot.done)||Boolean(state.transition)||state.simulationBusy||state.playing||state.batchBusy||state.pausing||state.pendingFrames.length>0;
+    /* Fix P1-A: Step stays enabled while frames are buffered or a batch
+       is in flight — stepSimulation consumes the next buffered frame
+       (exactly +1) or waits for the batch, so there is no need to lock
+       it out. It is only unavailable while playing/pausing, during a
+       Step transition, or once the final frame is displayed. */
+    $("#sim-step").disabled=!ready||(Boolean(state.snapshot.done)&&!state.pendingFrames.length)||Boolean(state.transition)||state.simulationBusy||state.playing||state.pausing;
     $("#sim-play").disabled=!ready||state.simulationBusy||state.pausing||(Boolean(state.snapshot.done)&&!state.pendingFrames.length);
     $("#sim-play").textContent=state.playing?"Ⅱ":"▶";
     $("#sim-play").setAttribute("aria-label",state.playing?"Pause simulation":"Play simulation");
     $("#sim-reset").disabled=!ready||state.simulationBusy;
   }
-  function updateSimulation(snapshot, animate) {
+  function updateSimulation(snapshot, animate, skipDraw) {
     var previous=state.snapshot;
     state.simulationId=snapshot.id||state.simulationId;
     snapshot.id=state.simulationId;
@@ -1093,7 +1282,10 @@
     // 3D Phase 2b: the frame may change what the 3D toggle can offer
     // (a new sim at another dimension), so refresh it before drawing.
     applySimModeUI();
-    drawSimulation();
+    /* Fix P1-A: the playback tick advances the displayed frame and then
+       draws once itself; drawing here too was a second full render of
+       the same frame (two WebGL renders per iteration boundary in 3D). */
+    if(!skipDraw)drawSimulation();
     if(state.transition||state.playing)scheduleSimulationFrame();
   }
   function restoreSimulationSelection(snapshot) {
@@ -1124,22 +1316,45 @@
         resetSim3DView();
       }
     } catch(err){if(epoch===state.simulationEpoch){restoreSimulationSelection(state.snapshot);notify(err.message,true);}}
-    finally{if(epoch===state.simulationEpoch){state.simulationBusy=false;syncSimulationControls();}}
+    finally{if(epoch===state.simulationEpoch){state.simulationBusy=false;syncSimulationControls();maybePrefetchSimulation();}}
   }
   async function stepSimulation() {
-    if(!state.simulationId||state.simulationBusy||state.batchBusy||state.playing||state.pausing)return;
+    if(!state.simulationId||state.simulationBusy||state.playing||state.pausing)return;
     var epoch=state.simulationEpoch,simId=state.simulationId;
     state.simulationBusy=true;syncSimulationControls();
     try {
-      var snapshot=await request("/api/v1/simulations/"+simId+"/step",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-      if(epoch===state.simulationEpoch&&simId===state.simulationId)updateSimulation(snapshot,true);
+      /* Fix P1-A: with the deep buffer the next iteration is usually
+         already fetched — consume it (exactly +1, no server round
+         trip). If a batch is still in flight and nothing is buffered,
+         wait for it first so the server never gets ahead of what Step
+         displays. Only when nothing is buffered or in flight does Step
+         ask the server for one more iteration. */
+      if(!state.pendingFrames.length&&state.batchesInFlight>0){
+        var results=await Promise.all(state.batchPromises.slice());
+        if(epoch!==state.simulationEpoch||simId!==state.simulationId)return;
+        if(results.indexOf(false)>=0&&!state.pendingFrames.length){
+          /* A batch response was lost after the server advanced:
+             re-sync to the server's frame before stepping from it. */
+          var synced=await request("/api/v1/simulations/"+simId);
+          if(epoch!==state.simulationEpoch||simId!==state.simulationId)return;
+          state.pendingFrames=[];
+          updateSimulation(synced,false);
+        }
+      }
+      if(state.pendingFrames.length){
+        updateSimulation(state.pendingFrames.shift(),true);
+      }else if(!state.snapshot.done){
+        var snapshot=await request("/api/v1/simulations/"+simId+"/step",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+        if(epoch===state.simulationEpoch&&simId===state.simulationId)updateSimulation(snapshot,true);
+      }
     } catch(err){if(epoch===state.simulationEpoch&&simId===state.simulationId)showSimulationRequestError(err);}
-    finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();}}
+    finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();maybePrefetchSimulation();}}
   }
   function stopSimulation(clearPending) {
     state.playing=false;
+    state.lastDrawnPos=null;
     if(state.playTimer!==null){cancelAnimationFrame(state.playTimer);state.playTimer=null;}
-    if(clearPending){state.pendingFrames=[];state.transition=null;state.batchToken++;state.batchBusy=false;state.batchPromise=null;state.simTrails=[];}
+    if(clearPending){state.pendingFrames=[];state.transition=null;state.batchToken++;state.batchesInFlight=0;state.batchPromises=[];state.simTrails=[];}
     $("#sim-play").textContent="▶";
     $("#sim-play").setAttribute("aria-label","Play simulation");
     syncSimulationControls();
@@ -1172,86 +1387,198 @@
     if(err.status===404)clearSimulationState();
     notify(err.message,true);
   }
+  /* Fix P1-A: playback pipeline. The old client buffered 8 frames and
+     prefetched the next batch only when <=2 remained (~96 ms of runway
+     at Fast), so on live RTT (0.39-0.78 s measured) the agents froze
+     every batch cycle. Now batches are 32 iterations, the buffer is
+     topped up as soon as it drops to an adaptive threshold (runway
+     >= 1.5x the measured batch RTT, at least 16 frames), a second
+     batch may fly in parallel when one batch per RTT cannot sustain
+     the selected rate (Turbo on a slow link), and the first batch is
+     prefetched right after Initialize/Reset so Play moves instantly.
+     Consumption runs on a time-based clock: the continuous position
+     pos advances at exactly the selected rate (Fast 36 ms/iter =
+     27.8 it/s, not the rAF-quantized ~20.9), agents interpolate
+     linearly between the bracketing frames, and the counter shows the
+     iteration of the frame being interpolated FROM (floor(pos)). If
+     the buffer ever starves, the clock holds at the last buffered
+     frame and shifts forward, so playback resumes without a jump. */
+  var SIM_BATCH_SIZE = 32;
+  function simSpeedMs() {
+    return Math.max(16, Number($("#sim-speed").value) || 36);
+  }
+  function simBatchThreshold() {
+    var rtt = state.batchRttMs === null ? 400 : state.batchRttMs;
+    return Math.max(16, Math.min(48, Math.ceil(1.5 * rtt / simSpeedMs())));
+  }
+  function simLastFrameDone() {
+    var last = state.pendingFrames.length ? state.pendingFrames[state.pendingFrames.length - 1] : state.snapshot;
+    return Boolean(last && last.done);
+  }
+  function maybePrefetchSimulation() {
+    if (!state.simulationId || !state.snapshot || state.pausing || state.simulationBusy) return;
+    if (simLastFrameDone()) return;
+    if (!state.playing) {
+      /* Idle prefetch: keep one batch buffered so Play (or the next
+         Step) never waits on the network — including after a Pause
+         that left only a few frames in hand. */
+      if (state.pendingFrames.length <= simBatchThreshold() && state.batchesInFlight === 0) fetchSimulationBatch();
+      return;
+    }
+    var rtt = state.batchRttMs === null ? 400 : state.batchRttMs;
+    var maxInFlight = rtt > SIM_BATCH_SIZE * simSpeedMs() ? 2 : 1;
+    while (state.batchesInFlight < maxInFlight
+        && state.pendingFrames.length <= simBatchThreshold()) {
+      fetchSimulationBatch();
+    }
+  }
   function scheduleSimulationFrame() {
     if(state.playTimer===null)state.playTimer=requestAnimationFrame(simulationFrame);
   }
   function simulationFrame(now) {
     state.playTimer=null;
     if(state.transition&&now-state.transition.start>=state.transition.duration){state.transition=null;syncSimulationControls();}
+    var interacting=now<state.sim3dInteractUntil;
+    var needDraw=Boolean(state.transition)||interacting;
     if(state.playing&&state.snapshot){
-      if(!state.transition&&state.pendingFrames.length)updateSimulation(state.pendingFrames.shift(),true);
-      if(!state.snapshot.done&&!state.batchBusy&&state.pendingFrames.length<=2)state.batchPromise=fetchSimulationBatch();
-      if(state.snapshot.done&&!state.transition&&!state.pendingFrames.length&&!state.batchBusy)stopSimulation(false);
+      var dur=simSpeedMs();
+      var pos=state.clockIter+(now-state.clockTime)/state.clockDur;
+      if(dur!==state.clockDur){
+        /* Speed changed mid-play: rebase so the position does not jump. */
+        state.clockIter=pos;state.clockTime=now;state.clockDur=dur;
+      }
+      var maxPos=state.pendingFrames.length?state.pendingFrames[state.pendingFrames.length-1].iteration:state.snapshot.iteration;
+      if(pos>maxPos){
+        /* Starved: hold at the last buffered frame and shift the clock
+           so playback resumes from here when the batch lands. */
+        state.clockTime+=(pos-maxPos)*state.clockDur;
+        pos=maxPos;
+      }
+      var targetIter=Math.floor(pos);
+      var advanced=false;
+      while(state.pendingFrames.length&&state.pendingFrames[0].iteration<=targetIter){
+        updateSimulation(state.pendingFrames.shift(),false,true);
+        advanced=true;
+      }
+      state.playPos=pos;
+      maybePrefetchSimulation();
+      if(state.snapshot.done&&!state.pendingFrames.length&&pos>=state.snapshot.iteration){
+        stopSimulation(false); /* draws the final frame itself */
+      }else if(advanced||pos!==state.lastDrawnPos){
+        needDraw=true;
+      }
+      /* One draw per tick, and none at all while starved/paused with
+         nothing changed (the old loop redrew the identical scene at
+         60 fps through every network stall). */
+      if(needDraw&&state.snapshot){drawSimulation(now);state.lastDrawnPos=pos;}
+    }else if(needDraw&&state.snapshot){
+      drawSimulation(now);
     }
-    if(state.snapshot)drawSimulation(now);
-    if(state.playing||state.transition)scheduleSimulationFrame();
+    if(state.playing||state.transition||performance.now()<state.sim3dInteractUntil)scheduleSimulationFrame();
   }
-  async function fetchSimulationBatch() {
-    if(!state.simulationId||state.batchBusy||!state.playing)return;
-    state.batchBusy=true;
-    var token=++state.batchToken,epoch=state.simulationEpoch,simId=state.simulationId;
-    try{
-      var batch=await request("/api/v1/simulations/"+simId+"/steps?count=8",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-      if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){state.pendingFrames.push.apply(state.pendingFrames,batch.snapshots);syncSimulationControls();}
-    }catch(err){if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){if(err.status===404)clearSimulationState();else stopSimulation(true);notify(err.message,true);}}
-    finally{if(token===state.batchToken){state.batchBusy=false;state.batchPromise=null;syncSimulationControls();if(state.playing)scheduleSimulationFrame();}}
+  function mergeSimulationFrames(snapshots) {
+    if (!snapshots || !snapshots.length) return;
+    var seen = {};
+    state.pendingFrames.forEach(function (f) { seen[f.iteration] = true; });
+    var floor = state.snapshot ? state.snapshot.iteration : -1;
+    snapshots.forEach(function (f) {
+      if (f.iteration > floor && !seen[f.iteration]) {
+        seen[f.iteration] = true;
+        state.pendingFrames.push(f);
+      }
+    });
+    /* Parallel batches can land out of order; keep the buffer sorted. */
+    state.pendingFrames.sort(function (a, b) { return a.iteration - b.iteration; });
   }
-  /* Fix E: Pause drains the in-flight /steps batch instead of
-     discarding it. Play prefetches 8 iterations per batch and the
-     server advances as soon as the batch POST is processed, so
-     discarding a late batch left the server 8 iterations ahead of the
-     displayed snapshot and the first Step after Pause jumped +9 (the
-     8 skipped iterations never rendered). Draining keeps server and
-     client in sync, so the next Step is exactly +1. If the batch
-     never lands (rejects or times out), fall back to re-syncing from
-     the server's current snapshot (GET the sim state) before pausing.
-     The drain only touches the shared pause path, so 2D and 3D behave
-     the same; batch size, the /step endpoint and the frame loop are
-     unchanged. */
+  /* Resolves true when the batch landed (or was superseded), false when
+     it failed — Pause/Step use that to decide on a GET re-sync. */
+  function fetchSimulationBatch() {
+    if(!state.simulationId)return Promise.resolve(true);
+    var token=state.batchToken,epoch=state.simulationEpoch,simId=state.simulationId;
+    state.batchesInFlight++;
+    var started=performance.now();
+    var promise=(async function(){
+      var ok=true;
+      try{
+        var batch=await request("/api/v1/simulations/"+simId+"/steps?count="+SIM_BATCH_SIZE,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+        var sample=performance.now()-started;
+        state.batchRttMs=state.batchRttMs===null?sample:state.batchRttMs*0.7+sample*0.3;
+        if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){mergeSimulationFrames(batch.snapshots);syncSimulationControls();}
+      }catch(err){
+        ok=false;
+        if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){if(err.status===404)clearSimulationState();else stopSimulation(true);notify(err.message,true);}
+      }finally{
+        if(token===state.batchToken){
+          state.batchesInFlight=Math.max(0,state.batchesInFlight-1);
+          var idx=state.batchPromises.indexOf(promise);
+          if(idx>=0)state.batchPromises.splice(idx,1);
+          syncSimulationControls();
+          if(state.playing){maybePrefetchSimulation();scheduleSimulationFrame();}
+        }
+      }
+      return ok;
+    })();
+    state.batchPromises.push(promise);
+    return promise;
+  }
+  /* Fix E + P1-A: Pause drains ALL in-flight /steps batches instead of
+     discarding them. Play prefetches 32 iterations per batch and the
+     server advances as soon as a batch POST is processed, so discarding
+     a late batch left the server ahead of the displayed snapshot and
+     the first Step after Pause jumped. Draining keeps server and
+     client in sync: the drained frames stay buffered, Pause freezes on
+     the frame being displayed (it does not jump ahead to the batch
+     boundary), and the next Step consumes the next buffered frame —
+     exactly +1. If a batch never lands (rejects or times out), fall
+     back to re-syncing from the server's current snapshot (GET the sim
+     state) before pausing. The drain only touches the shared pause
+     path, so 2D and 3D behave the same. */
   var PAUSE_DRAIN_TIMEOUT_MS = 5000;
   async function pauseSimulation() {
     var epoch = state.simulationEpoch, simId = state.simulationId;
     state.playing = false;
     state.pausing = true;
+    state.lastDrawnPos = null;
     if (state.playTimer !== null) { cancelAnimationFrame(state.playTimer); state.playTimer = null; }
     syncSimulationControls();
-    var drain = state.batchBusy && state.batchPromise ? state.batchPromise : null;
-    var drained = false, drainFailed = false;
-    if (drain) {
+    var drains = state.batchPromises.slice();
+    var drainFailed = false;
+    if (drains.length) {
       var drainTimer = null;
       var timeoutPromise = new Promise(function (_, reject) { drainTimer = setTimeout(function () { reject(new Error("pause drain timeout")); }, PAUSE_DRAIN_TIMEOUT_MS); });
       /* The race may settle first; never leave the timeout rejection unhandled. */
       timeoutPromise.catch(function () {});
       try {
-        await Promise.race([drain, timeoutPromise]);
-        drained = true;
+        var results = await Promise.race([Promise.all(drains), timeoutPromise]);
+        if (results.indexOf(false) >= 0) drainFailed = true;
       } catch (err) { drainFailed = true; }
       finally { if (drainTimer !== null) clearTimeout(drainTimer); }
       /* A Restart/Reset during the drain owns the state now; the epoch
          or sim id changed, so touch nothing. */
       if (epoch !== state.simulationEpoch || simId !== state.simulationId) { state.pausing = false; syncSimulationControls(); return; }
     }
-    var latest = state.pendingFrames.length ? state.pendingFrames[state.pendingFrames.length - 1] : null;
-    stopSimulation(true);
-    if (drained && latest) {
-      /* The drained batch's frames landed in pendingFrames before the
-         batch promise resolved, so `latest` is the server's newest frame. */
-      updateSimulation(latest, false);
-    } else if (drainFailed) {
-      /* The batch never landed: re-sync from the server's current
-         snapshot so the next Step is exactly +1 from what is displayed. */
+    if (drainFailed && state.simulationId === simId) {
+      /* A batch never landed: the buffered frames may not reach the
+         server's current iteration, so drop them and re-sync from the
+         server's snapshot — the next Step is exactly +1 from what is
+         displayed. */
       try {
         var snapshot = await request("/api/v1/simulations/" + simId);
-        if (epoch === state.simulationEpoch && simId === state.simulationId) updateSimulation(snapshot, false);
-      } catch (err) {
         if (epoch === state.simulationEpoch && simId === state.simulationId) {
-          if (latest) updateSimulation(latest, false);
-          showSimulationRequestError(err);
+          state.pendingFrames = [];
+          state.batchToken++;
+          state.batchesInFlight = 0;
+          state.batchPromises = [];
+          updateSimulation(snapshot, false);
         }
+      } catch (err) {
+        if (epoch === state.simulationEpoch && simId === state.simulationId) showSimulationRequestError(err);
       }
-    } else if (latest) {
-      updateSimulation(latest, false);
     }
+    /* Success path: freeze on the displayed frame; drained frames stay
+       buffered for Step/Play. One static redraw drops the fractional
+       interpolation offset. */
+    if (state.snapshot) drawSimulation();
     state.pausing = false;
     syncSimulationControls();
     if (state.snapshot) announce("Simulation paused at iteration " + number.format(state.snapshot.iteration) + ".");
@@ -1262,12 +1589,21 @@
       pauseSimulation();
       return;
     }
-    if(!state.snapshot||state.snapshot.done)return;
+    if(!state.snapshot||(state.snapshot.done&&!state.pendingFrames.length))return;
     state.playing=true;
+    state.transition=null;
+    /* Fix P1-A: start the playback clock at the displayed frame; the
+       buffer was prefetched after Initialize/Reset/Step, so motion
+       starts on the next tick instead of after a batch RTT. */
+    state.clockIter=state.snapshot.iteration;
+    state.clockTime=performance.now();
+    state.clockDur=simSpeedMs();
+    state.playPos=state.snapshot.iteration;
+    state.lastDrawnPos=null;
     $("#sim-play").textContent="Ⅱ";
     $("#sim-play").setAttribute("aria-label","Pause simulation");
     syncSimulationControls();
-    state.batchPromise=fetchSimulationBatch();
+    maybePrefetchSimulation();
     scheduleSimulationFrame();
     announce("Simulation playing: "+state.snapshot.algorithm+".");
   }
@@ -1283,7 +1619,7 @@
       var snapshot=await request("/api/v1/simulations/"+simId+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
       if(epoch===state.simulationEpoch&&simId===state.simulationId){updateSimulation(snapshot,true);resetSim3DView();announce("Simulation reset.");}
     }catch(err){if(epoch===state.simulationEpoch&&simId===state.simulationId)showSimulationRequestError(err);}
-    finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();}}
+    finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();maybePrefetchSimulation();}}
   }
   function drawSimulation(now) {
     if(!state.snapshot)return;
@@ -1301,6 +1637,32 @@
           return v+(tv-v)*eased;
         });
       });
+    }else if(state.playing&&state.pendingFrames.length&&state.pendingFrames[0].iteration===snapshot.iteration+1){
+      /* Fix P1-A: playback clock interpolation between the displayed
+         frame and the next buffered frame. Linear (not eased) so the
+         cadence is even at the true selected rate; the counter shows
+         the from-frame's iteration. Full coordinates blend, so d=3
+         interpolates x3 too, exactly like the Step transition. */
+      var frac=Math.max(0,Math.min(1,state.playPos-snapshot.iteration));
+      var fromPts=snapshot.positions3d||snapshot.positions;
+      var toPts=state.pendingFrames[0].positions3d||state.pendingFrames[0].positions;
+      if(fromPts&&toPts){
+        points=fromPts.map(function(point,index){
+          var target=toPts[index]||point;
+          return point.map(function(v,i){
+            var tv=target[i]===undefined?v:target[i];
+            return v+(tv-v)*frac;
+          });
+        });
+      }
+    }
+    /* P2-LAZY: persisted 3D preference, 3D-capable frame, stack not
+       fetched yet — start the load and paint 2D meanwhile; the load
+       handler redraws in 3D. A failed load is not auto-retried here
+       (ensureSim3D(false) no-ops after a failure). */
+    if(!window.Sim3D&&getSimMode()==="3d"&&sim3dAvailable()
+        &&$("#view-simulation").classList.contains("is-visible")){
+      ensureSim3D(false);
     }
     // 3D Phase 2b: when 3D is wanted and the frame can offer it, render
     // in 3D and skip the 2D path entirely. A failed create() falls

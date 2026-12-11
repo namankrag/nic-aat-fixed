@@ -19,7 +19,9 @@
  * any 3D plot there would still be a projection.
  *
  * Rendering is on demand, not a permanent rAF loop: one render per
- * setFrame() and one on every OrbitControls change. The simulation's own
+ * setFrame() and one on every OrbitControls change — minus repeats
+ * with no state change, which render() now skips by signature
+ * (Fix P1-D). The simulation's own
  * rAF loop already calls drawSimulation() per frame while playing, so
  * setFrame() is where the render happens.
  *
@@ -69,7 +71,13 @@
   var MAX_POLAR_ANGLE = Math.PI * 4 / 9; /* 80 deg */
   var DEFAULT_DIST = Math.sqrt(
     Math.pow(CAMERA_POS[0], 2) + Math.pow(CAMERA_POS[1] - TARGET_Y, 2) + Math.pow(CAMERA_POS[2], 2));
-  var GRID_DEFAULT = 100;   /* surface grid points per axis */
+  var GRID_DEFAULT = 72;    /* surface grid points per axis (Fix P1-D:
+                               100 -> 72 = 5,184 verts / ~10,082 tris vs
+                               10,000 / 19,602, ~49% fewer surface tris;
+                               the agents are the subject here, and at
+                               phone canvas sizes the coarser mesh is
+                               visually indistinguishable. Benchmarks
+                               landscapes keep 100 — static, looks first.) */
   var MAX_TRAILS = 8;
   var AUTOZOOM_PAUSE_MS = 2500;
 
@@ -160,9 +168,57 @@
     var contextLost = false, restoreTimer = null, lossNote = null;
     var RESTORE_WAIT_MS = 3000; /* then rebuild on a fresh canvas */
 
+    /* Fix P1-D: skip redundant renders. render() is called from
+       several paths that can repeat within one tick with nothing
+       changed (setFrame's trailing render after a controls 'change'
+       render; the app redraw loop re-sending the same snapshot during
+       a network stall or while paused). Each repeat is a full
+       fill-heavy WebGL pass on a phone. render() therefore compares
+       a signature of everything that affects the picture — current
+       frame input references, camera position + target, canvas size,
+       and an epoch bumped whenever the canvas itself is blanked
+       (context loss / renderer rebuild) — and no-ops when it matches
+       the last actual render. Anything real still renders: a new or
+       interpolated frame arrives as a new positions array, orbit /
+       damping / auto-zoom move the camera (rounded to 1e-4 world
+       units, far below a visible step, so the damping tail stops
+       re-rendering once motion is imperceptible), resize changes the
+       size, and context restore bumps the epoch. */
+    var lastSig = null, renderEpoch = 0, curFrame = null;
+
+    function round4(v) { return Math.round(v * 10000); }
+
+    function currentSig() {
+      var f = curFrame || {};
+      return {
+        epoch: renderEpoch, w: width, h: height,
+        cx: round4(camera.position.x), cy: round4(camera.position.y),
+        cz: round4(camera.position.z),
+        tx: round4(controls.target.x), ty: round4(controls.target.y),
+        tz: round4(controls.target.z),
+        pts: f.pts || null, trails: f.trails || null,
+        trailsLen: f.trailsLen || 0, lastTrail: f.lastTrail || null,
+        fitness: f.fitness || null, best: f.best || null,
+        bestFit: f.bestFit, algo: f.algo || null
+      };
+    }
+
+    function sigEqual(a, b) {
+      return a.epoch === b.epoch && a.w === b.w && a.h === b.h &&
+        a.cx === b.cx && a.cy === b.cy && a.cz === b.cz &&
+        a.tx === b.tx && a.ty === b.ty && a.tz === b.tz &&
+        a.pts === b.pts && a.trails === b.trails &&
+        a.trailsLen === b.trailsLen && a.lastTrail === b.lastTrail &&
+        a.fitness === b.fitness && a.best === b.best &&
+        a.bestFit === b.bestFit && a.algo === b.algo;
+    }
+
     function setupRendererDom() {
       renderer.setClearColor(0x191d35, 1);
-      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      /* Fix P1-D: cap 1.5, matching the 2D canvas (was 2). On a
+         high-DPR phone that is ~44% fewer pixels to shade + resolve
+         (1.5^2 / 2^2 = 0.5625) for a barely visible softness. */
+      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       renderer.domElement.style.display = "block";
       renderer.domElement.style.width = "100%";
       renderer.domElement.style.height = "100%";
@@ -223,6 +279,7 @@
       if (event) event.preventDefault();
       if (contextLost) return;
       contextLost = true;
+      renderEpoch++; /* Fix P1-D: canvas is blank now; force next render */
       makeLossNote().hidden = false;
       if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null; }
       restoreTimer = setTimeout(function () {
@@ -280,6 +337,7 @@
       if (savedPos) camera.position.copy(savedPos);
       if (savedTarget) controls.target.copy(savedTarget);
       contextLost = false;
+      renderEpoch++; /* Fix P1-D: fresh canvas is blank; force render */
       if (lossNote) { lossNote.hidden = true; lossNote.textContent = "3D view lost — restoring…"; }
       width = 0; height = 0; /* force resize() to size the new renderer */
       resize();
@@ -455,6 +513,22 @@
         if (!pts || !pts.length) { render(); return; } /* surface only */
       }
 
+      /* Fix P1-D: record the frame inputs for render()'s signature
+         BEFORE autoZoom/controls.update() below — a controls 'change'
+         render fired from that update() must already see the new
+         frame, so setFrame's trailing render() can no-op. Re-sending
+         the identical snapshot (same array references, e.g. redraws
+         during a stall or while paused) then costs no GL pass;
+         interpolated playback frames are fresh arrays and always
+         render. */
+      var trailArr = trails || null;
+      curFrame = {
+        pts: pts, trails: trailArr,
+        trailsLen: trailArr ? trailArr.length : 0,
+        lastTrail: trailArr && trailArr.length ? trailArr[trailArr.length - 1] : null,
+        fitness: fit, best: best, bestFit: frame.best_fit, algo: algo
+      };
+
       var n = pts.length;
       ensureAgentCapacity(n);
       var posAttr = agentPoints.geometry.getAttribute("position");
@@ -578,7 +652,13 @@
 
     function render() {
       if (disposed || !renderer || contextLost) return;
+      /* Fix P1-D: no state change since the last actual render
+         (same frame inputs, camera settled, same size/epoch) — the
+         picture on screen is already correct, skip the GL pass. */
+      var sig = currentSig();
+      if (lastSig && sigEqual(sig, lastSig)) return;
       renderer.render(scene, camera);
+      lastSig = sig;
     }
 
     /* Fix D2: restore the default camera orientation AND settle it.

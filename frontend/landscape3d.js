@@ -20,7 +20,8 @@
  *
  * Rendering is on demand, not a permanent rAF loop: one render on
  * create/update/resize and one on every OrbitControls change, so a static
- * surface costs no battery. If WebGL is unavailable (or Three.js failed
+ * surface costs no battery — and repeats with no state change are
+ * skipped by signature (Fix P1-D). If WebGL is unavailable (or Three.js failed
  * to load), create() returns null and the caller must fall back to the
  * existing 2D heatmap. If the WebGL context is lost later (Fix D2), the
  * view shows a "3D view lost — restoring…" note, recovers on
@@ -98,9 +99,42 @@
     var RESTORE_WAIT_MS = 3000; /* then rebuild on a fresh canvas */
     var autoRotate = opts.autoRotate === true;
 
+    /* Fix P1-D: skip redundant renders, same signature approach as
+       Sim3D. render() no-ops when nothing that affects the picture
+       changed since the last actual render: camera position + target
+       (orbit/damping move them, rounded to 1e-4 so the damping tail
+       stops re-rendering once motion is imperceptible), canvas size,
+       a scene epoch bumped on every build() (create/update), and a
+       render epoch bumped whenever the canvas itself is blanked
+       (context loss / renderer rebuild). */
+    var lastSig = null, renderEpoch = 0, sceneEpoch = 0;
+
+    function round4(v) { return Math.round(v * 10000); }
+
+    function currentSig() {
+      return {
+        epoch: renderEpoch, scene: sceneEpoch, w: width, h: height,
+        cx: round4(camera.position.x), cy: round4(camera.position.y),
+        cz: round4(camera.position.z),
+        tx: round4(controls.target.x), ty: round4(controls.target.y),
+        tz: round4(controls.target.z)
+      };
+    }
+
+    function sigEqual(a, b) {
+      return a.epoch === b.epoch && a.scene === b.scene &&
+        a.w === b.w && a.h === b.h &&
+        a.cx === b.cx && a.cy === b.cy && a.cz === b.cz &&
+        a.tx === b.tx && a.ty === b.ty && a.tz === b.tz;
+    }
+
     function setupRendererDom() {
       renderer.setClearColor(0x191d35, 1);
-      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      /* Fix P1-D: cap 1.5, matching the 2D canvas (was 2) — ~44%
+         fewer pixels on high-DPR phones. Grid stays as passed
+         (feature panel 100, cards 60): these surfaces are static,
+         so fill cost is paid once per orbit tick, not per frame. */
+      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       renderer.domElement.style.display = "block";
       renderer.domElement.style.width = "100%";
       renderer.domElement.style.height = "100%";
@@ -163,6 +197,7 @@
       if (event) event.preventDefault();
       if (contextLost) return;
       contextLost = true;
+      renderEpoch++; /* Fix P1-D: canvas is blank now; force next render */
       makeLossNote().hidden = false;
       if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null; }
       restoreTimer = setTimeout(function () {
@@ -219,6 +254,7 @@
       if (savedPos) camera.position.copy(savedPos);
       if (savedTarget) controls.target.copy(savedTarget);
       contextLost = false;
+      renderEpoch++; /* Fix P1-D: fresh canvas is blank; force render */
       if (lossNote) { lossNote.hidden = true; lossNote.textContent = "3D view lost — restoring…"; }
       width = 0; height = 0; /* force resize() to size the new renderer */
       resize();
@@ -250,6 +286,7 @@
     }
 
     function build() {
+      sceneEpoch++; /* Fix P1-D: new geometry/markers; force render */
       var nx = grid, ny = grid, ix, iy;
       var positions = new Float32Array(nx * ny * 3);
       var colors = new Float32Array(nx * ny * 3);
@@ -354,7 +391,12 @@
 
     function render() {
       if (disposed || !renderer || contextLost) return;
+      /* Fix P1-D: no state change since the last actual render —
+         the picture on screen is already correct, skip the GL pass. */
+      var sig = currentSig();
+      if (lastSig && sigEqual(sig, lastSig)) return;
       renderer.render(scene, camera);
+      lastSig = sig;
     }
 
     function resize() {

@@ -6,12 +6,14 @@
   <meta name="theme-color" content="#191d35">
   <meta name="description" content="A measured comparison of Salp Swarm Algorithm and Harris Hawks Optimization.">
   <title>NIC Lab · SSA vs HHO</title>
-  <link rel="stylesheet" href="/styles.css?v=2.1">
-  <script src="/vendor/three.min.js" defer></script>
-  <script src="/vendor/OrbitControls.js" defer></script>
-  <script src="/landscape3d.js" defer></script>
-  <script src="/sim3d.js" defer></script>
-  <script src="/app.js?v=3.2" defer></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191d35'/%3E%3Cpath d='M4 9 Q11 26 16 26 Q21 26 28 9' fill='none' stroke='%23c9f45a' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='24.5' r='2.4' fill='%23b67ae8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css?v=2.2">
+  <!-- Fix P2-LAZY: the Three.js stack (~173 KB wire, 80% of first load)
+       is NOT loaded here. app.js injects three.min.js, OrbitControls and
+       the landscape3d/sim3d module dynamically on the first 3D toggle
+       (or on entering a page whose persisted preference is 3D), using
+       the same ?v= versioned URLs so immutable caching is unchanged. -->
+  <script src="/app.js?v=3.4" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

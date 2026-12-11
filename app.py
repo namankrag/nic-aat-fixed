@@ -7,12 +7,13 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 
 import numpy as np
 import uvicorn
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from core.benchmarks import BENCHMARKS
 from core.experiment import ExperimentConfig, curve_matrix, make_algorithm, run_experiment
@@ -213,6 +214,12 @@ def meta_payload() -> dict:
     return {"benchmarks": benchmarks, "defaults": public_config(ExperimentConfig())}
 
 
+@cache
+def meta_response_body() -> bytes:
+    """Render the static metadata payload once, preserving FastAPI's bytes."""
+    return JSONResponse(content=meta_payload()).body
+
+
 def _curve_summary(curves: dict) -> dict:
     output = {}
     for name in ("SSA", "HHO"):
@@ -310,12 +317,27 @@ def snapshot_payload(sim: dict) -> dict:
     return payload
 
 
-def frontend_file(filename: str, media_type: str | None = None) -> FileResponse:
+def frontend_file(
+    filename: str,
+    media_type: str | None = None,
+    request: Request | None = None,
+) -> FileResponse:
     path = WEB / filename
     if not path.is_file():
         raise HTTPException(status_code=500, detail="The web interface is missing.")
-    cache = "no-cache" if filename == "index.html" else "public, max-age=300"
-    return FileResponse(path, media_type=media_type, headers={"Cache-Control": cache})
+    if filename == "index.html":
+        # HTML selects the asset URLs, so it must revalidate after deploys.
+        cache_control = "no-cache"
+    elif filename.startswith("vendor/") or (
+        request is not None and bool(request.query_params.get("v"))
+    ):
+        # Vendored libraries are version-pinned. App assets are immutable only
+        # when index.html gives them a versioned URL; changing the file then
+        # requires changing that version in the same deploy.
+        cache_control = "public, max-age=31536000, immutable"
+    else:
+        cache_control = "public, max-age=3600"
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": cache_control})
 
 
 class SimulationCreatePinMiddleware:
@@ -411,38 +433,38 @@ def reports_page():
 
 
 @page_router.get("/styles.css")
-def styles_file():
-    return frontend_file("styles.css", "text/css")
+def styles_file(request: Request):
+    return frontend_file("styles.css", "text/css", request)
 
 
 @page_router.get("/app.js")
-def script_file():
-    return frontend_file("app.js", "text/javascript")
+def script_file(request: Request):
+    return frontend_file("app.js", "text/javascript", request)
 
 
 # 3D Phase 1a: serve the vendored Three.js + surface module. These must be
 # explicit routes — the SPA fallback below would otherwise serve index.html
 # for them. Same-origin, so the app's script-src 'self' CSP covers them.
 @page_router.get("/landscape3d.js")
-def landscape3d_file():
-    return frontend_file("landscape3d.js", "text/javascript")
+def landscape3d_file(request: Request):
+    return frontend_file("landscape3d.js", "text/javascript", request)
 
 
 @page_router.get("/vendor/three.min.js")
-def three_file():
-    return frontend_file("vendor/three.min.js", "text/javascript")
+def three_file(request: Request):
+    return frontend_file("vendor/three.min.js", "text/javascript", request)
 
 
 @page_router.get("/vendor/OrbitControls.js")
-def orbit_controls_file():
-    return frontend_file("vendor/OrbitControls.js", "text/javascript")
+def orbit_controls_file(request: Request):
+    return frontend_file("vendor/OrbitControls.js", "text/javascript", request)
 
 
 # 3D Phase 2b: serve the simulation 3D module (same SPA-fallback reason
 # as above — explicit route, same-origin, covered by script-src 'self').
 @page_router.get("/sim3d.js")
-def sim3d_file():
-    return frontend_file("sim3d.js", "text/javascript")
+def sim3d_file(request: Request):
+    return frontend_file("sim3d.js", "text/javascript", request)
 
 
 app.include_router(page_router)
@@ -459,7 +481,11 @@ def health():
 
 @api_router.get("/meta", tags=["NIC API v1"])
 def metadata():
-    return meta_payload()
+    return Response(
+        content=meta_response_body(),
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=60"},
+    )
 
 
 def _forget_job_idempotency(job_id: str) -> None:
@@ -723,7 +749,7 @@ def step_simulation(sim_id: str):
 
 
 @simulations_router.post("/{sim_id}/steps")
-def advance_simulation(sim_id: str, count: int = Query(default=8, ge=1, le=16)):
+def advance_simulation(sim_id: str, count: int = Query(default=8, ge=1, le=64)):
     """Advance a bounded batch of iterations with one browser round trip."""
     sim = acquire_simulation(sim_id)
     try:

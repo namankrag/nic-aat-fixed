@@ -41,3 +41,12 @@ The empty private repo must be created outside the connector — e.g. the parent
 - Verified on GitHub: list_commits head is 52a6aa85; get_file_contents confirmed frontend/landscape3d.js (SHA 1346c84c…), frontend/sim3d.js (SHA 2bbb4774…), frontend/vendor/three.min.js (real Three.js r128 content), frontend/app.js present on main.
 - Local HEAD at push: e3647e2 (Fix D3). Main-agent regression passed before push (pytest 54, user-config study HHO 30/30 FEs exactly 465, PDFs 200x4).
 - Render redeploy is the parent agent's next step (auto-deploy on push to main expected).
+
+## Fix E push — 2026-12-11
+
+- Pushed Fix E (local HEAD df9b4d4) to existing private repo https://github.com/namankrag/nic-aat-fixed, branch main.
+- Remote head before push matched sync record (52a6aa85be0fde120591bc249ecbef2f7110f80e); remote frontend/app.js was byte-identical to pre-Fix-E local, WAVEE-NOTES-STEP.md absent remotely — no divergence.
+- Snapshot: 55 UTF-8 files (1,129,656 bytes) incl. frontend/vendor/three.min.js; 7 PNG screenshots excluded (non-UTF-8). Sync metadata excluded from snapshot.
+- Confirmed commit: 33fcfab3b5173748a6f849ac4ecfaf9415605b70 ("NIC AAT Fix E: drain in-flight sim batch on Pause so Step is exactly +1").
+- Verified on GitHub: list_commits head = 33fcfab3...; get_file_contents frontend/app.js byte-identical to local (pauseSimulation ×2, drain ×18).
+- Sync record appended (3 entries). Render redeploy check left to parent agent.

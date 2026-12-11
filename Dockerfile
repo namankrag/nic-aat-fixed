@@ -16,4 +16,4 @@ COPY . .
 # Render injects $PORT at runtime; the app itself reads NIC_PORT only in its
 # local main() entry point, so uvicorn is launched directly here.
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000} --log-level warning"]
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000} --log-level warning --no-access-log"]
