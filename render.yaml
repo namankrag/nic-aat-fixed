@@ -1,0 +1,13 @@
+# Render blueprint for NIC AAT (fixed copy of the v2 FastAPI app).
+# Deploy: connect this repo in the Render dashboard and "New Blueprint",
+# or `render blueprint launch` — no code changes needed.
+services:
+  - type: web
+    name: nic-aat
+    env: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"

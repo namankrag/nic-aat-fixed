@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191d35">
+  <meta name="description" content="A measured comparison of Salp Swarm Algorithm and Harris Hawks Optimization.">
+  <title>NIC Lab · SSA vs HHO</title>
+  <link rel="stylesheet" href="/styles.css?v=2.1">
+  <script src="/app.js?v=3.2" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
+  <div class="app-shell">
+    <div class="mobile-scrim" id="mobile-scrim"></div>
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <a class="brand" href="/overview" data-view="overview">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><path d="M16 4.5 27 11v10L16 27.5 5 21V11L16 4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M16 9v14M9.5 12.8l13 7.4M22.5 12.8l-13 7.4" stroke="currentColor" stroke-width="1.3"/><circle cx="16" cy="16" r="3" fill="currentColor"/></svg>
+        </span>
+        <span class="brand-copy"><strong>NIC Lab</strong><span>Optimization studio</span></span>
+        <span class="brand-pulse" aria-label="Local"></span>
+      </a>
+
+      <div class="nav-caption">Workspace</div>
+      <nav class="nav-list">
+        <button class="nav-link is-active" data-view="overview" aria-current="page" aria-label="Overview" title="Overview"><span class="nav-icon">⌂</span><span>Overview</span><kbd>01</kbd></button>
+        <button class="nav-link" data-view="workbench" aria-label="Experiment lab" title="Experiment lab"><span class="nav-icon">⊞</span><span>Experiment lab</span><kbd>02</kbd></button>
+        <button class="nav-link" data-view="simulation" aria-label="Live simulation" title="Live simulation"><span class="nav-icon">◌</span><span>Live simulation</span><kbd>03</kbd></button>
+        <button class="nav-link" data-view="benchmarks" aria-label="Benchmarks" title="Benchmarks"><span class="nav-icon">⌁</span><span>Benchmarks</span><kbd>04</kbd></button>
+        <button class="nav-link" data-view="insights" aria-label="Results and insights" title="Results and insights"><span class="nav-icon">⌗</span><span>Results & insights</span><kbd>05</kbd></button>
+        <button class="nav-link" data-view="methods" aria-label="Methods" title="Methods"><span class="nav-icon">◇</span><span>Methods</span><kbd>06</kbd></button>
+        <button class="nav-link" data-view="reports" aria-label="Reports" title="Reports"><span class="nav-icon">▤</span><span>Reports</span><kbd>07</kbd></button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-study">
+        <span class="study-dot"></span>
+        <div><strong>Study status</strong><small id="sidebar-study-status">Ready to run</small></div>
+        <span class="study-count" id="sidebar-study-count">0</span>
+        <span class="rail-status" id="rail-study-status">Ready</span>
+      </div>
+      <div class="sidebar-footer"><span>Nature-inspired computing</span><span>v2.0</span></div>
+      <button class="rail-toggle" id="rail-toggle" aria-label="Expand navigation" aria-expanded="false" title="Expand navigation">»</button>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="icon-button menu-button" id="menu-button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">☰</button>
+        <div class="breadcrumbs"><span>Workspace</span><span class="crumb-sep">/</span><strong id="current-section">Overview</strong></div>
+        <div class="topbar-actions">
+          <span class="local-pill"><i></i> Running locally</span>
+          <span class="topbar-divider"></span>
+          <button class="quiet-button" id="top-run-button" title="New experiment" aria-label="New experiment"><span>New experiment</span><b>↗</b></button>
+          <span class="avatar" title="Local workspace">N</span>
+        </div>
+      </header>
+
+      <main id="main" tabindex="-1">
+        <section class="view is-visible" id="view-overview">
+          <div class="page-heading">
+            <div><span class="eyebrow">NATURE-INSPIRED COMPUTING · AAT</span><h1>Research, <em>in motion.</em></h1><p>A fair, reproducible look at two population-based optimizers.</p></div>
+            <div class="heading-date"><span class="live-mark"></span><span>Local workspace</span></div>
+          </div>
+
+          <div class="hero-panel">
+            <div class="hero-copy">
+              <span class="hero-kicker"><span>FIELD NOTE 01</span><i></i> OPTIMIZATION LABORATORY</span>
+              <h2>Which search strategy<br>finds the <em>deeper valley?</em></h2>
+              <p>See how two search strategies explore the same landscape. Run a paired study to watch real populations move.</p>
+              <div class="hero-actions"><button class="button button-lime" data-go="workbench">Configure an experiment <span>→</span></button><button class="text-button" data-go="methods">Explore the methods <span>↗</span></button></div>
+              <div class="hero-foot"><span><b>01</b> Shared population</span><span><b>02</b> Paired trials</span><span><b>03</b> Measured verdicts</span></div>
+            </div>
+            <div class="hero-visual">
+              <div class="visual-topline"><span>SEARCH LANDSCAPE</span><span>2D PROJECTION</span></div>
+              <canvas id="hero-landscape" aria-label="Illustrative two-dimensional Rastrigin landscape (illustrative points, not a run)"></canvas>
+              <div class="visual-legend"><span><i class="legend-ssa"></i> Illustrative points</span><span class="visual-note">Illustrative surface · Rastrigin (illustrative points, not a run)</span></div>
+              <div class="visual-coordinate coord-one">x₂ <b>↑</b></div><div class="visual-coordinate coord-two">x₁ <b>→</b></div>
+            </div>
+            <div class="hero-index">01 <span>—</span> 07</div>
+          </div>
+
+          <div class="metric-strip">
+            <div class="metric-intro"><span class="eyebrow">THE STUDY</span><strong>Built for a fair comparison</strong></div>
+            <div class="metric-cell"><span>ALGORITHMS</span><strong><i class="dot-ssa"></i> SSA <small>vs</small> <i class="dot-hho"></i> HHO</strong><small>Two swarm optimizers</small></div>
+            <div class="metric-cell"><span>BENCHMARKS</span><strong>04</strong><small>Canonical test landscapes</small></div>
+            <div class="metric-cell"><span>REPRODUCIBILITY</span><strong>Paired</strong><small>Shared seeds & starting points</small></div>
+          </div>
+
+          <div class="section-head"><div><span class="eyebrow">START HERE</span><h2>Your research workflow</h2></div><button class="text-button" data-go="workbench">Open experiment lab <span>→</span></button></div>
+          <div class="workflow-grid">
+            <button class="workflow-card" data-go="workbench"><span class="workflow-number">01</span><span class="workflow-icon icon-purple">⊞</span><span class="workflow-title">Set the conditions</span><span class="workflow-desc">Choose a benchmark, search space and evaluation budget.</span><span class="workflow-arrow">↗</span></button>
+            <button class="workflow-card" data-go="simulation"><span class="workflow-number">02</span><span class="workflow-icon icon-lime">◌</span><span class="workflow-title">See the search</span><span class="workflow-desc">Step through genuine population updates on the landscape.</span><span class="workflow-arrow">↗</span></button>
+            <button class="workflow-card" data-go="insights"><span class="workflow-number">03</span><span class="workflow-icon icon-blue">⌗</span><span class="workflow-title">Read the evidence</span><span class="workflow-desc">Compare convergence, consistency and paired outcomes.</span><span class="workflow-arrow">↗</span></button>
+            <button class="workflow-card" data-go="reports"><span class="workflow-number">04</span><span class="workflow-icon icon-orange">▤</span><span class="workflow-title">Share your findings</span><span class="workflow-desc">Export run-level CSV data or build a research PDF.</span><span class="workflow-arrow">↗</span></button>
+          </div>
+
+          <div class="overview-bottom">
+            <div class="result-preview surface-card">
+              <div class="card-heading"><div><span class="eyebrow">LATEST STUDY</span><h3>Your results will appear here</h3></div><span class="status-pill" id="overview-run-status"><i></i> No runs yet</span></div>
+              <div class="empty-preview" id="overview-result-empty"><div class="empty-mark">↗</div><div><strong>Start with a paired experiment</strong><p>Measured results, convergence curves and statistical outcomes will populate this panel.</p></div><button class="button button-dark" data-go="workbench">Open the lab <span>→</span></button></div>
+              <div class="overview-result" id="overview-result" hidden></div>
+            </div>
+            <div class="note-card">
+              <div class="note-stamp">NOTE FROM THE LAB <span>01 / 04</span></div>
+              <h3>One landscape.<br>Two different ways<br>to search.</h3>
+              <p>SSA follows a chain of salps toward a food source. HHO switches between exploration and cooperative hunting. Their behaviours become visible when the rules are held constant.</p>
+              <button class="text-button" data-go="methods">A little more on the methods <span>→</span></button>
+              <div class="note-scribble">x* = global optimum</div>
+            </div>
+          </div>
+          <footer class="page-footer"><span>NIC LAB · ACADEMIC ASSESSMENT TASK</span><span>All outcomes are computed from measured simulation data.</span></footer>
+        </section>
+
+        <section class="view" id="view-workbench" hidden>
+          <div class="page-heading"><div><span class="eyebrow">EXPERIMENT DESIGN · 01</span><h1>Set the <em>conditions.</em></h1><p>One configuration for both algorithms.</p></div><span class="heading-tag">PAIRED STUDY</span></div>
+          <div class="workbench-layout">
+            <div class="surface-card config-card">
+              <div class="card-heading"><div><span class="eyebrow">COMMON PARAMETERS</span><h2>Define the search space</h2></div><span class="step-badge">A</span></div>
+              <form id="experiment-form">
+                <div class="form-grid">
+                  <label class="field field-wide"><span>Benchmark function</span><select id="benchmark-select" name="func_key"></select><small id="benchmark-hint">Choose the landscape both optimizers will explore.</small></label>
+                  <label class="field"><span>Dimensions <b>02–100</b></span><input id="dimension-input" type="number" min="2" max="100" value="10"></label>
+                  <label class="field"><span>Population size <b>04–300</b></span><input id="population-input" type="number" min="4" max="300" value="30"></label>
+                  <label class="field"><span>Maximum iterations <b>05–2,000</b></span><input id="iterations-input" type="number" min="5" max="2000" value="300"></label>
+                  <label class="field"><span>Independent paired runs <b>01–100</b></span><input id="runs-input" type="number" min="1" max="100" value="30"></label>
+                  <label class="field"><span>Random seed</span><input id="seed-input" type="number" min="0" max="1000000" value="42"></label>
+                  <label class="field"><span>Budget rule</span><select id="budget-select"><option value="fe">Equal function evaluations</option><option value="iter">Equal iterations</option></select></label>
+                </div>
+                <div class="bounds-toggle"><label class="switch-label"><input id="custom-bounds" type="checkbox"><span class="switch"></span><span>Set custom search boundaries</span></label><span id="bounds-default-note">Using benchmark defaults</span></div>
+                <div class="form-grid bounds-grid" id="bounds-grid" hidden><label class="field"><span>Lower boundary</span><input id="lower-bound" type="number" step="any"></label><label class="field"><span>Upper boundary</span><input id="upper-bound" type="number" step="any"></label></div>
+                <details class="advanced-settings">
+                  <summary><span>Algorithm-specific settings</span><small>Original-paper defaults are active</small><b>＋</b></summary>
+                  <div class="advanced-grid">
+                    <div class="algorithm-settings settings-ssa"><div class="algorithm-label"><i class="dot-ssa"></i><strong>SSA · Salp Swarm</strong><span>cyan</span></div>
+                      <label class="field"><span>Leader population</span><select id="ssa-leaders"><option value="half">N/2 · authors’ code</option><option value="one">1 · paper text</option></select></label>
+                      <div class="form-grid mini-grid"><label class="field"><span>c₁ amplitude</span><input id="ssa-c1a" type="number" step="0.1" value="2"></label><label class="field"><span>c₁ decay</span><input id="ssa-c1b" type="number" step="0.1" value="4"></label></div>
+                      <label class="field"><span>Initial food source</span><select id="ssa-food"><option value="best">Best initial salp</option><option value="random">Random point</option></select></label>
+                    </div>
+                    <div class="algorithm-settings settings-hho"><div class="algorithm-label"><i class="dot-hho"></i><strong>HHO · Harris Hawks</strong><span>amber</span></div>
+                      <label class="field"><span>Escape energy amplitude</span><input id="hho-energy" type="number" step="0.1" value="2"></label>
+                      <label class="field"><span>Energy decay</span><select id="hho-decay"><option value="linear">Linear · original</option><option value="exponential">Exponential · variant</option></select></label>
+                      <div class="form-grid mini-grid"><label class="field"><span>Lévy β</span><input id="hho-beta" type="number" min="0.3" max="1.99" step="0.01" value="1.5"></label><label class="field"><span>Rapid dives</span><select id="hho-dives"><option value="true">Enabled · original</option><option value="false">Disabled · ablation</option></select></label></div>
+                    </div>
+                  </div>
+                </details>
+                <div class="form-bottom"><div class="budget-summary"><span class="budget-mark">↗</span><span><strong id="budget-summary">Budget: 9,030 evaluations per optimizer per run</strong><small id="budget-explainer">HHO may use extra evaluations during rapid dives.</small></span></div><button class="button button-purple" type="submit" id="run-button">Run paired study <span>→</span></button></div>
+                <div class="run-progress" id="run-progress" hidden><div class="progress-top"><strong id="run-stage">Preparing paired populations</strong><span id="run-percent">0%</span></div><div class="progress-track"><i id="run-progress-bar"></i></div><small>Each run starts both algorithms from the same population.</small></div>
+                <p class="form-error" id="form-error" role="alert" hidden></p>
+              </form>
+            </div>
+            <aside class="workbench-aside">
+              <div class="fairness-card"><div class="fairness-seal">✓</div><span class="eyebrow">COMPARISON PROTOCOL</span><h3>Fair by design.</h3><ul><li><span>01</span>Shared benchmark and boundaries</li><li><span>02</span>Paired initial populations</li><li><span>03</span>Independent seeded trials</li><li><span>04</span>Verdicts from measured results</li></ul><p>Wilcoxon signed-rank tests use paired outcomes. Fitness comparisons are labelled significant only when p &lt; 0.05.</p></div>
+              <div class="tip-card"><span class="eyebrow">A QUICK TIP</span><p>Use at least <strong>30 paired runs</strong> when you need a stable statistical comparison. Start with fewer runs to get a faster preview.</p></div>
+            </aside>
+          </div>
+          <footer class="page-footer"><span>EXPERIMENT LAB</span><span>Results remain in memory for this local session.</span></footer>
+        </section>
+
+        <section class="view" id="view-simulation" hidden>
+          <div class="page-heading"><div><span class="eyebrow">POPULATION DYNAMICS · 02</span><h1>Watch the search <em>unfold.</em></h1><p>Every marker is a real candidate solution from the selected algorithm.</p></div><span class="heading-tag">LIVE PROJECTION</span></div>
+          <div class="simulation-layout">
+            <div class="surface-card simulation-card">
+              <div class="simulation-toolbar"><div><span class="eyebrow">LIVE LANDSCAPE</span><h2 id="simulation-title">Ready to initialize</h2></div><div class="sim-selects"><label class="sr-only" for="sim-algorithm">Algorithm</label><select id="sim-algorithm"><option value="SSA">SSA · Salp Swarm</option><option value="HHO">HHO · Harris Hawks</option></select><label class="sr-only" for="sim-benchmark">Benchmark</label><select id="sim-benchmark"></select></div></div>
+              <div class="simulation-stage"><canvas id="simulation-canvas" aria-label="Live population positions on a benchmark landscape"></canvas><div class="sim-overlay" id="sim-overlay"><span class="overlay-symbol">◌</span><strong>Your search starts here</strong><span>Initialize a population to see the real update path.</span></div><div class="canvas-caption"><span id="canvas-xlabel">x₁ →</span><span id="canvas-ylabel">x₂ ↑</span><span class="canvas-zoom" id="canvas-zoom" hidden></span><span class="surface-scale">LOW FITNESS <i></i> HIGH</span></div></div>
+              <div class="sim-controls"><div class="sim-buttons"><button class="button button-purple" id="sim-start">Initialize population <span>→</span></button><button class="button button-outline" id="sim-step" disabled>Step once</button><button class="icon-button play-button" id="sim-play" disabled aria-label="Play simulation">▶</button><button class="icon-button" id="sim-reset" disabled aria-label="Reset simulation">↺</button></div><div class="speed-control"><label for="sim-speed">Playback speed</label><select id="sim-speed"><option value="18">Turbo</option><option value="36" selected>Fast</option><option value="80">Smooth</option></select></div></div>
+            </div>
+            <aside class="sim-aside">
+              <div class="sim-stat-card sim-stat-dark"><span class="eyebrow">ITERATION</span><strong id="sim-iteration">—</strong><div class="mini-progress"><i id="sim-progress-bar"></i></div><small id="sim-progress-label">Awaiting a population</small></div>
+              <div class="sim-stat-card"><span class="eyebrow">BEST FITNESS</span><strong id="sim-fitness">—</strong><small>Lower is better · global minimum = 0</small></div>
+              <div class="sim-stat-card"><span class="eyebrow">EVALUATIONS</span><strong id="sim-fes">—</strong><small>Objective-function calls counted</small></div>
+              <div class="sim-stat-card"><span class="eyebrow">POPULATION SPREAD</span><strong id="sim-spread">—</strong><small>Max x₁–x₂ range of the population</small></div>
+              <div class="sim-explain" id="sim-explain"><span class="eyebrow">WHAT YOU’RE SEEING</span><p>For dimensions above two, the canvas shows the first two coordinates. Fitness is still evaluated in the full configured dimension.</p></div>
+            </aside>
+          </div>
+          <footer class="page-footer"><span>REAL POPULATION UPDATES</span><span>Projection on x₁ and x₂ · full-dimensional fitness evaluation.</span></footer>
+        </section>
+
+        <section class="view" id="view-benchmarks" hidden>
+          <div class="page-heading"><div><span class="eyebrow">TEST LANDSCAPES · 03</span><h1>Four ways to <em>get lost.</em></h1><p>Each function probes a different part of the search behaviour.</p></div><span class="heading-tag">GLOBAL MINIMUM = 0</span></div>
+          <div class="benchmark-feature surface-card"><div class="benchmark-feature-copy"><span class="eyebrow">SELECTED LANDSCAPE</span><h2 id="benchmark-feature-title">Sphere</h2><p id="benchmark-feature-description"></p><div class="formula-box"><span>OBJECTIVE FUNCTION</span><code id="benchmark-feature-formula"></code></div><div class="benchmark-facts"><div><span>SEARCH BOUNDS</span><strong id="benchmark-feature-bounds"></strong></div><div><span>LANDSCAPE</span><strong id="benchmark-feature-modality"></strong></div><div><span>OPTIMUM</span><strong id="benchmark-feature-optimum"></strong></div></div></div><div class="benchmark-feature-visual"><canvas id="benchmark-feature-canvas" aria-label="Benchmark landscape visualization"></canvas><div class="feature-caption"><span>x₁ →</span><span class="surface-scale">LOW FITNESS <i></i> HIGH</span><span>x₂ ↑</span></div></div></div>
+          <div class="section-head"><div><span class="eyebrow">BENCHMARK LIBRARY</span><h2>Choose a landscape</h2></div><span class="section-note">Illustrative 2D slices · measured runs use all dimensions</span></div>
+          <div class="benchmark-grid" id="benchmark-grid"></div>
+          <footer class="page-footer"><span>CANONICAL OBJECTIVES</span><span>Surface colours encode log-scaled fitness for visibility.</span></footer>
+        </section>
+
+        <section class="view" id="view-insights" hidden>
+          <div class="page-heading"><div><span class="eyebrow">MEASURED OUTCOMES · 04</span><h1>Evidence, <em>not intuition.</em></h1><p>Summary statistics and paired outcomes from your latest study.</p></div><span class="heading-tag" id="insights-status">AWAITING RESULTS</span></div>
+          <div class="insights-empty surface-card" id="insights-empty"><div class="empty-mark">⌗</div><h2>No measured results yet.</h2><p>Run an experiment to populate convergence curves, per-algorithm summaries and the paired Wilcoxon test.</p><button class="button button-purple" data-go="workbench">Configure a paired study <span>→</span></button></div>
+          <div class="insights-results" id="insights-results" hidden>
+            <div class="result-context surface-card"><div><span class="eyebrow">STUDY CONTEXT</span><h2 id="result-context-title"></h2><p id="result-context-copy"></p></div><button class="button button-outline" id="insight-csv">Download run data <span>↓</span></button></div>
+            <div class="results-kpis" id="results-kpis"></div>
+            <div class="insights-grid">
+              <div class="surface-card chart-card"><div class="card-heading"><div><span class="eyebrow">CONVERGENCE</span><h3>Best fitness across evaluations</h3></div><span class="chart-legend"><i class="dot-ssa"></i> SSA <i class="dot-hho"></i> HHO</span></div><div class="chart-wrap" id="convergence-chart"></div><div class="chart-caption"><span>Log₁₀ scale · lower fitness is better · shaded area = interquartile range · values below 1e-16 (including exact 0) are drawn at the 1e-16 floor · dashed line = exact 0 · x-axis ends at the shortest run</span><span id="chart-budget-caption"></span></div></div>
+              <div class="surface-card verdict-card"><div class="card-heading"><div><span class="eyebrow">PAIRED VERDICT</span><h3>What the data says</h3></div><span class="verdict-symbol">✓</span></div><div class="verdict-lead" id="verdict-lead"></div><div class="verdict-list" id="verdict-list"></div><div class="wilcoxon-note" id="wilcoxon-note"></div></div>
+            </div>
+            <div class="surface-card table-card"><div class="card-heading"><div><span class="eyebrow">ALGORITHM SUMMARY</span><h3>Across the paired runs</h3></div><span class="table-tag">MEASURED</span></div><div class="table-overflow"><table><thead><tr><th>Algorithm</th><th>Best</th><th>Median</th><th>Mean</th><th>Worst</th><th>Std. dev.</th><th>Mean FEs</th><th>Mean iterations</th><th>Median FEs to 99%</th><th>Mean time</th><th>Success</th></tr></thead><tbody id="summary-table"></tbody></table></div></div>
+            <div class="surface-card table-card"><div class="card-heading"><div><span class="eyebrow">RUN-LEVEL DATA</span><h3>Individual trials</h3></div><span id="run-count-tag" class="table-tag"></span></div><div class="table-overflow"><table><thead><tr><th>Run</th><th>Seed</th><th>Algorithm</th><th>Initial best</th><th>Final best</th><th>Evaluations</th><th>Time</th></tr></thead><tbody id="run-table"></tbody></table></div></div>
+          </div>
+          <footer class="page-footer"><span>DATA-DRIVEN COMPARISON</span><span>Fitness winner is reported only when the paired difference is significant.</span></footer>
+        </section>
+
+        <section class="view" id="view-methods" hidden>
+          <div class="page-heading"><div><span class="eyebrow">ALGORITHM NOTES · 05</span><h1>Two strategies.<br><em>One search space.</em></h1><p>A compact guide to the behaviour behind each measured path.</p></div><span class="heading-tag">FORMULATIONS & VARIANTS</span></div>
+          <div class="method-hero surface-card"><span class="eyebrow">HOW TO READ THE COMPARISON</span><h2>Exploration finds promising regions.<br>Exploitation refines them.</h2><p>Both methods balance those forces differently. A fair comparison holds the objective, population, bounds and starting population constant, then lets their update rules do the work.</p><div class="method-scale"><span>WIDE SEARCH</span><i><b></b></i><span>LOCAL REFINEMENT</span></div></div>
+          <div class="method-grid">
+            <article class="method-card method-ssa"><div class="method-heading"><span class="algorithm-chip chip-ssa">SSA</span><span class="method-index">METHOD 01</span></div><h2>Salp Swarm<br>Algorithm</h2><p>A chain of salps moves toward a food source. Leaders explore around the best-known position while followers average their location with the salp ahead.</p><div class="equation-card"><span>LEADER STEP SIZE</span><code>c₁ = 2 exp[−(4l/L)²]</code></div><ol><li><span>01</span>Initialize the salp chain</li><li><span>02</span>Move leaders around the food source</li><li><span>03</span>Pull followers through the chain</li><li><span>04</span>Update the best solution</li></ol><div class="method-foot"><span>SMOOTH CHAIN DYNAMICS</span><span>Mirjalili et al. · 2017</span></div></article>
+            <article class="method-card method-hho"><div class="method-heading"><span class="algorithm-chip chip-hho">HHO</span><span class="method-index">METHOD 02</span></div><h2>Harris Hawks<br>Optimization</h2><p>Hawks switch between global exploration and cooperative besieges. Rapid dives add Lévy-flight moves when the prey is difficult to catch.</p><div class="equation-card"><span>ESCAPE ENERGY</span><code>E = 2E₀(1 − t/T)</code></div><ol><li><span>01</span>Search broadly for the prey</li><li><span>02</span>Choose a besiege from energy and escape</li><li><span>03</span>Try a rapid dive when needed</li><li><span>04</span>Keep only improving candidates</li></ol><div class="method-foot"><span>ADAPTIVE HUNTING STRATEGIES</span><span>Heidari et al. · 2019</span></div></article>
+          </div>
+          <div class="fairness-explainer"><div class="explainer-icon">≋</div><div><span class="eyebrow">A NOTE ON BUDGETS</span><h3>Equal evaluations can mean unequal iterations.</h3><p>HHO may evaluate extra candidates during rapid dives, so it completes fewer iterations for the same evaluation budget. The budget is enforced inside each step, so neither algorithm can exceed it. The table reports actual evaluations for both algorithms.</p></div></div>
+          <footer class="page-footer"><span>METHODS & ASSUMPTIONS</span><span>All optional deviations are surfaced in the experiment configuration.</span></footer>
+        </section>
+
+        <section class="view" id="view-reports" hidden>
+          <div class="page-heading"><div><span class="eyebrow">EXPORT & DOCUMENTATION · 06</span><h1>Make the findings <em>portable.</em></h1><p>Export measured trials or build a report from your completed experiments.</p></div><span class="heading-tag">LOCAL EXPORTS</span></div>
+          <div class="report-layout">
+            <div class="surface-card report-builder"><div class="report-art"><div class="report-art-ring"></div><div class="report-art-label">NIC<br><span>LAB NOTE</span></div><span class="art-line art-line-one"></span><span class="art-line art-line-two"></span><span class="art-dot"></span></div><div class="report-builder-copy"><span class="eyebrow">RESEARCH PDF</span><h2>From run data<br>to research note.</h2><p>Build a detailed report with the algorithm comparison, measured summary and convergence plots from completed studies.</p><div class="report-fields"><label class="field"><span>Author or team <small>OPTIONAL</small></span><input id="report-author" type="text" maxlength="160" placeholder="Name or team"></label><label class="field"><span>Institution <small>OPTIONAL</small></span><input id="report-institution" type="text" maxlength="200" placeholder="Department or institution"></label></div><div class="report-actions"><button class="button button-purple" id="report-download" disabled>Build & download PDF <span>↓</span></button><span id="report-help">Complete at least one study to enable the report.</span></div></div></div>
+            <div class="export-grid"><div class="export-card surface-card"><span class="export-icon icon-blue">⌗</span><span class="eyebrow">RUN-LEVEL DATA</span><h3>CSV results</h3><p>Every trial, final fitness, evaluation count, elapsed time and convergence metric.</p><button class="text-button" id="report-csv" disabled>Download CSV <span>↓</span></button></div><div class="export-card surface-card"><span class="export-icon icon-lime">↗</span><span class="eyebrow">REPRODUCIBILITY</span><h3>Experiment settings</h3><p>The report includes benchmark, dimensionality, population, seed, budget mode and parameter variants.</p><button class="text-button" data-go="workbench">Review configuration <span>→</span></button></div></div>
+          </div>
+          <footer class="page-footer"><span>REPORTING</span><span>The report is built locally from this session’s measured data.</span></footer>
+        </section>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,7 @@
+.git
+__pycache__
+*.pyc
+.pytest_cache
+shots
+verify-shots-w3-1
+*.md
