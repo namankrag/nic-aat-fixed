@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchBusy: false, batchToken: 0, simulationEpoch: 0, transition: null, simTrails: [] };
+  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchBusy: false, batchToken: 0, batchPromise: null, pausing: false, simulationEpoch: 0, transition: null, simTrails: [] };
   var PENDING_SUBMISSION_STORAGE_KEY = "nic-lab-pending-submit";
   /* 3D Phase 1b: 2D/3D toggle for the benchmark landscapes (2D default).
      The choice is persisted under its own localStorage key — never inside
@@ -1044,8 +1044,8 @@
     $("#sim-benchmark").disabled=state.simulationBusy;
     $("#benchmark-select").disabled=state.simulationBusy;
     $$(".benchmark-card").forEach(function(card){card.disabled=state.simulationBusy;});
-    $("#sim-step").disabled=!ready||Boolean(state.snapshot.done)||Boolean(state.transition)||state.simulationBusy||state.playing||state.batchBusy||state.pendingFrames.length>0;
-    $("#sim-play").disabled=!ready||state.simulationBusy||(Boolean(state.snapshot.done)&&!state.pendingFrames.length);
+    $("#sim-step").disabled=!ready||Boolean(state.snapshot.done)||Boolean(state.transition)||state.simulationBusy||state.playing||state.batchBusy||state.pausing||state.pendingFrames.length>0;
+    $("#sim-play").disabled=!ready||state.simulationBusy||state.pausing||(Boolean(state.snapshot.done)&&!state.pendingFrames.length);
     $("#sim-play").textContent=state.playing?"Ⅱ":"▶";
     $("#sim-play").setAttribute("aria-label",state.playing?"Pause simulation":"Play simulation");
     $("#sim-reset").disabled=!ready||state.simulationBusy;
@@ -1127,7 +1127,7 @@
     finally{if(epoch===state.simulationEpoch){state.simulationBusy=false;syncSimulationControls();}}
   }
   async function stepSimulation() {
-    if(!state.simulationId||state.simulationBusy||state.batchBusy||state.playing)return;
+    if(!state.simulationId||state.simulationBusy||state.batchBusy||state.playing||state.pausing)return;
     var epoch=state.simulationEpoch,simId=state.simulationId;
     state.simulationBusy=true;syncSimulationControls();
     try {
@@ -1139,7 +1139,7 @@
   function stopSimulation(clearPending) {
     state.playing=false;
     if(state.playTimer!==null){cancelAnimationFrame(state.playTimer);state.playTimer=null;}
-    if(clearPending){state.pendingFrames=[];state.transition=null;state.batchToken++;state.batchBusy=false;state.simTrails=[];}
+    if(clearPending){state.pendingFrames=[];state.transition=null;state.batchToken++;state.batchBusy=false;state.batchPromise=null;state.simTrails=[];}
     $("#sim-play").textContent="▶";
     $("#sim-play").setAttribute("aria-label","Play simulation");
     syncSimulationControls();
@@ -1180,7 +1180,7 @@
     if(state.transition&&now-state.transition.start>=state.transition.duration){state.transition=null;syncSimulationControls();}
     if(state.playing&&state.snapshot){
       if(!state.transition&&state.pendingFrames.length)updateSimulation(state.pendingFrames.shift(),true);
-      if(!state.snapshot.done&&!state.batchBusy&&state.pendingFrames.length<=2)fetchSimulationBatch();
+      if(!state.snapshot.done&&!state.batchBusy&&state.pendingFrames.length<=2)state.batchPromise=fetchSimulationBatch();
       if(state.snapshot.done&&!state.transition&&!state.pendingFrames.length&&!state.batchBusy)stopSimulation(false);
     }
     if(state.snapshot)drawSimulation(now);
@@ -1194,20 +1194,72 @@
       var batch=await request("/api/v1/simulations/"+simId+"/steps?count=8",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
       if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){state.pendingFrames.push.apply(state.pendingFrames,batch.snapshots);syncSimulationControls();}
     }catch(err){if(token===state.batchToken&&epoch===state.simulationEpoch&&simId===state.simulationId){if(err.status===404)clearSimulationState();else stopSimulation(true);notify(err.message,true);}}
-    finally{if(token===state.batchToken){state.batchBusy=false;syncSimulationControls();if(state.playing)scheduleSimulationFrame();}}
+    finally{if(token===state.batchToken){state.batchBusy=false;state.batchPromise=null;syncSimulationControls();if(state.playing)scheduleSimulationFrame();}}
+  }
+  /* Fix E: Pause drains the in-flight /steps batch instead of
+     discarding it. Play prefetches 8 iterations per batch and the
+     server advances as soon as the batch POST is processed, so
+     discarding a late batch left the server 8 iterations ahead of the
+     displayed snapshot and the first Step after Pause jumped +9 (the
+     8 skipped iterations never rendered). Draining keeps server and
+     client in sync, so the next Step is exactly +1. If the batch
+     never lands (rejects or times out), fall back to re-syncing from
+     the server's current snapshot (GET the sim state) before pausing.
+     The drain only touches the shared pause path, so 2D and 3D behave
+     the same; batch size, the /step endpoint and the frame loop are
+     unchanged. */
+  var PAUSE_DRAIN_TIMEOUT_MS = 5000;
+  async function pauseSimulation() {
+    var epoch = state.simulationEpoch, simId = state.simulationId;
+    state.playing = false;
+    state.pausing = true;
+    if (state.playTimer !== null) { cancelAnimationFrame(state.playTimer); state.playTimer = null; }
+    syncSimulationControls();
+    var drain = state.batchBusy && state.batchPromise ? state.batchPromise : null;
+    var drained = false, drainFailed = false;
+    if (drain) {
+      var drainTimer = null;
+      var timeoutPromise = new Promise(function (_, reject) { drainTimer = setTimeout(function () { reject(new Error("pause drain timeout")); }, PAUSE_DRAIN_TIMEOUT_MS); });
+      /* The race may settle first; never leave the timeout rejection unhandled. */
+      timeoutPromise.catch(function () {});
+      try {
+        await Promise.race([drain, timeoutPromise]);
+        drained = true;
+      } catch (err) { drainFailed = true; }
+      finally { if (drainTimer !== null) clearTimeout(drainTimer); }
+      /* A Restart/Reset during the drain owns the state now; the epoch
+         or sim id changed, so touch nothing. */
+      if (epoch !== state.simulationEpoch || simId !== state.simulationId) { state.pausing = false; syncSimulationControls(); return; }
+    }
+    var latest = state.pendingFrames.length ? state.pendingFrames[state.pendingFrames.length - 1] : null;
+    stopSimulation(true);
+    if (drained && latest) {
+      /* The drained batch's frames landed in pendingFrames before the
+         batch promise resolved, so `latest` is the server's newest frame. */
+      updateSimulation(latest, false);
+    } else if (drainFailed) {
+      /* The batch never landed: re-sync from the server's current
+         snapshot so the next Step is exactly +1 from what is displayed. */
+      try {
+        var snapshot = await request("/api/v1/simulations/" + simId);
+        if (epoch === state.simulationEpoch && simId === state.simulationId) updateSimulation(snapshot, false);
+      } catch (err) {
+        if (epoch === state.simulationEpoch && simId === state.simulationId) {
+          if (latest) updateSimulation(latest, false);
+          showSimulationRequestError(err);
+        }
+      }
+    } else if (latest) {
+      updateSimulation(latest, false);
+    }
+    state.pausing = false;
+    syncSimulationControls();
+    if (state.snapshot) announce("Simulation paused at iteration " + number.format(state.snapshot.iteration) + ".");
   }
   function toggleSimulation() {
-    if(state.simulationBusy)return;
-    if(state.playing){
-      // P1-4: on pause, jump to the latest queued frame and clear the queue.
-      // pendingFrames only drains while playing, so leaving it non-empty
-      // while paused deadlocked Step (syncSimulationControls disables Step
-      // while pendingFrames.length > 0). stopSimulation(true) also bumps
-      // batchToken, so an in-flight batch arriving later is discarded.
-      var latest=state.pendingFrames.length?state.pendingFrames[state.pendingFrames.length-1]:null;
-      stopSimulation(true);
-      if(latest)updateSimulation(latest,false);
-      announce("Simulation paused at iteration "+number.format(state.snapshot.iteration)+".");
+    if (state.simulationBusy || state.pausing) return;
+    if (state.playing) {
+      pauseSimulation();
       return;
     }
     if(!state.snapshot||state.snapshot.done)return;
@@ -1215,7 +1267,7 @@
     $("#sim-play").textContent="Ⅱ";
     $("#sim-play").setAttribute("aria-label","Pause simulation");
     syncSimulationControls();
-    fetchSimulationBatch();
+    state.batchPromise=fetchSimulationBatch();
     scheduleSimulationFrame();
     announce("Simulation playing: "+state.snapshot.algorithm+".");
   }

@@ -32,3 +32,12 @@ The empty private repo must be created outside the connector — e.g. the parent
 - Verification (get_file_contents on main): README.md, app.py, Dockerfile, render.yaml, requirements.txt all present with correct content. list_commits confirms head = 493f9bf7 with the exact message, author namankrag.
 - Sync record: `~/workspace/nic-project/v2/fixed-copy.muse-github-snapshot-sync.json` (sibling of source dir, NOT inside it) — 1 entry, 42 paths.
 - Next step: Render deploy from this repo (see DEPLOY-RUNBOOK.md).
+
+## Push 2 — 2026-12-11 (Wave A + 3D Phases 1–2 + Fixes D/D2/D3)
+- Repo: https://github.com/namankrag/nic-aat-fixed (private, main)
+- Commit: 52a6aa85be0fde120591bc249ecbef2f7110f80e — "NIC AAT: sidebar toggle fix + 3D landscapes & simulation (vendored Three.js, 2D default) + sim camera fixes"
+- Previous remote head (sync base, verified before push): 493f9bf7fc512e959b157e645ed26be3dd08a421 — matched the sync record exactly; no other writer.
+- Files: 54 UTF-8 files pushed (1,121,742 bytes), incl. frontend/vendor/three.min.js (603,445 bytes, valid UTF-8) and OrbitControls.js; 7 PNG screenshots excluded (push_files rejects non-UTF-8).
+- Verified on GitHub: list_commits head is 52a6aa85; get_file_contents confirmed frontend/landscape3d.js (SHA 1346c84c…), frontend/sim3d.js (SHA 2bbb4774…), frontend/vendor/three.min.js (real Three.js r128 content), frontend/app.js present on main.
+- Local HEAD at push: e3647e2 (Fix D3). Main-agent regression passed before push (pytest 54, user-config study HHO 30/30 FEs exactly 465, PDFs 200x4).
+- Render redeploy is the parent agent's next step (auto-deploy on push to main expected).
