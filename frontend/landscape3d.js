@@ -54,10 +54,23 @@
   }
 
   /* Same lime -> purple -> navy LUT as terrainBackground() in app.js. */
-  var surfaceLut = (function () {
+  /* DEMO FIX F1: i18nText MUST live at module scope. The i18n wave
+     defined it inside the surfaceLut IIFE below, so makeLossNote()
+     (called from create()) and the context-loss handlers threw
+     ReferenceError — 3D never created live. Defensive: never throw,
+     fall back to the English string if the pack lookup fails or
+     returns the raw key. */
   function i18nText(key, fallback) {
-    return window.NicI18n ? window.NicI18n.t(key) : fallback;
+    try {
+      if (global.NicI18n && typeof global.NicI18n.t === "function") {
+        var text = global.NicI18n.t(key);
+        if (text && text !== key) return text;
+      }
+    } catch (err) { /* fall through to fallback */ }
+    return fallback;
   }
+
+  var surfaceLut = (function () {
     var colors = new Uint8Array(256 * 3), lime = [201, 244, 90], purple = [182, 122, 232], navy = [25, 29, 53];
     for (var i = 0; i < 256; i++) {
       var t = i / 255, left = t < 0.52 ? lime : purple, right = t < 0.52 ? purple : navy;
@@ -67,14 +80,26 @@
     return colors;
   })();
 
+  /* DEMO FIX F1: cache the probe and release its context. Callers ask
+     isSupported() on every render; each uncached probe leaked a live
+     WebGL context, and with five Benchmarks surfaces the browser
+     started force-losing the card contexts ("3D view lost" pills). */
+  var supportedCache = null;
   function isSupported() {
+    if (supportedCache !== null) return supportedCache;
     if (!global.THREE || !global.THREE.WebGLRenderer) return false;
     try {
       var c = document.createElement("canvas");
-      return !!(c.getContext("webgl") || c.getContext("experimental-webgl"));
+      var gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+      supportedCache = !!gl;
+      if (gl) {
+        var ext = gl.getExtension("WEBGL_lose_context");
+        if (ext) ext.loseContext();
+      }
     } catch (err) {
-      return false;
+      supportedCache = false;
     }
+    return supportedCache;
   }
 
   function create(container, options) {
@@ -99,6 +124,11 @@
        The host (.landscape3d-host) is not positioned, so the loss note
        sets position:relative on it to anchor the pill. */
     var contextLost = false, restoreTimer = null, lossNote = null;
+    /* DEMO FIX F1: lazy init — a renderer created while the host is
+       hidden may never present its canvas (drawn buffer, blank navy
+       on screen; reproduced with the Benchmarks cards). The renderer
+       is only created once the host has a real size. */
+    var initialized = false;
     var RESTORE_WAIT_MS = 3000; /* then rebuild on a fresh canvas */
     var autoRotate = opts.autoRotate === true;
 
@@ -201,11 +231,11 @@
       if (contextLost) return;
       contextLost = true;
       renderEpoch++; /* Fix P1-D: canvas is blank now; force next render */
-      makeLossNote().hidden = false;
+      try { makeLossNote().hidden = false; } catch (err) { /* DEMO FIX F1: loss handler must never throw */ }
       if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null; }
       restoreTimer = setTimeout(function () {
         restoreTimer = null;
-        if (!disposed && contextLost) rebuildRenderer();
+        try { if (!disposed && contextLost) rebuildRenderer(); } catch (err) { /* DEMO FIX F1: never throw */ }
       }, RESTORE_WAIT_MS);
     }
 
@@ -236,7 +266,8 @@
       }
       if (renderer) {
         detachContextHandlers();
-        try { renderer.dispose(); } catch (err) { /* already lost */ }
+        try { renderer.dispose(); renderer.forceContextLoss(); }
+        catch (err) { /* already lost */ } /* DEMO FIX F1: free the old context slot */
         if (renderer.domElement && renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }
@@ -264,24 +295,30 @@
       render();
     }
 
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    } catch (err) {
-      return null;
+    function initRenderer() {
+      if (initialized || disposed) return true;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      } catch (err) {
+        return false;
+      }
+      initialized = true;
+      makeLossNote();
+      setupRendererDom();
+      attachContextHandlers();
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+      camera.position.set(CAMERA_POS[0], CAMERA_POS[1], CAMERA_POS[2]);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+      var sun = new THREE.DirectionalLight(0xffffff, 0.55);
+      sun.position.set(2, 4, 3);
+      scene.add(sun);
+      controls = makeControls();
+      build();
+      resize();
+      render();
+      return true;
     }
-    makeLossNote();
-    setupRendererDom();
-    attachContextHandlers();
-
-    scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    camera.position.set(CAMERA_POS[0], CAMERA_POS[1], CAMERA_POS[2]);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-    var sun = new THREE.DirectionalLight(0xffffff, 0.55);
-    sun.position.set(2, 4, 3);
-    scene.add(sun);
-
-    controls = makeControls();
 
     function heightAt(x, y) {
       var v = Math.log1p(Math.max(0, evaluate(key, x, y)));
@@ -377,6 +414,7 @@
     }
 
     function teardown() {
+      if (!scene) { markers = []; wire = null; surface = null; return; }
       markers.forEach(function (m) {
         scene.remove(m);
         if (m.geometry) m.geometry.dispose();
@@ -403,15 +441,56 @@
     }
 
     function resize() {
-      if (disposed || !renderer) return;
-      var w = Math.max(50, container.clientWidth || 300);
-      var h = Math.max(50, container.clientHeight || 200);
+      if (disposed) return;
+      if (!initialized) {
+        if (container.clientWidth && container.clientHeight) {
+          /* DEMO FIX F1: init on the next frame, not inside the
+             ResizeObserver callback — a renderer created + drawn in
+             the RO callback may never present (blank navy cards). */
+          if (typeof requestAnimationFrame !== "undefined") {
+            requestAnimationFrame(function () { initRenderer(); });
+          } else {
+            initRenderer();
+          }
+        }
+        return;
+      }
+      if (!renderer) return;
+      /* DEMO FIX F1 (M2): created while the host is hidden, the old
+         code locked in a 300x200 fallback and the canvas backing
+         store stayed tiny, stretched blurry over the real stage.
+         While hidden, size nothing — ResizeObserver (or the next
+         setFrame/update) sizes to client size x pixel-ratio cap
+         once the host is shown. */
+      var cw = container.clientWidth, ch = container.clientHeight;
+      if (!cw || !ch) return;
+      var w = Math.max(50, cw);
+      var h = Math.max(50, ch);
       if (w === width && h === height) return;
       width = w; height = h;
+      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      /* DEMO FIX F1: setSize clears the drawing buffer; a handle
+         created while hidden rendered once at fallback size and the
+         signature guard could then skip the post-unhide render,
+         leaving a blank navy canvas. Force this render. */
+      renderEpoch++;
       render();
+      /* DEMO FIX F1: a frame rendered inside a ResizeObserver callback
+         (first visible size) can be dropped by the compositor,
+         leaving a blank navy canvas with a correctly drawn buffer.
+         Re-render on the next animation frame so it presents. */
+      if (typeof requestAnimationFrame !== "undefined") {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            if (disposed || !renderer || contextLost) return;
+            renderEpoch++;
+            render();
+          });
+        });
+      }
     }
 
     function update(newOptions) {
@@ -425,6 +504,7 @@
       if (opts.grid) grid = Math.max(8, Math.min(200, Math.round(opts.grid)));
       showWireframe = opts.wireframe !== false;
       handle.key = key;
+      if (!initialized) return; /* DEMO FIX F1: initRenderer builds with latest opts */
       teardown();
       build();
       render();
@@ -455,15 +535,18 @@
       scene = null; camera = null;
     }
 
-    build();
-    resize();
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(function () { resize(); });
       observer.observe(container);
     } else if (global.addEventListener) {
       global.addEventListener("resize", resize);
     }
-    render();
+    /* DEMO FIX F1: visible host inits now (renderer failure -> null,
+       caller falls back to 2D as before); hidden host inits on the
+       first ResizeObserver callback with a real size. */
+    if (container.clientWidth && container.clientHeight) {
+      if (!initRenderer()) return null;
+    }
     return handle;
   }
 

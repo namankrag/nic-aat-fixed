@@ -90,10 +90,23 @@
   }
 
   /* Same lime -> purple -> navy LUT as terrainBackground() / Landscape3D. */
-  var surfaceLut = (function () {
+  /* DEMO FIX F1: i18nText MUST live at module scope. The i18n wave
+     defined it inside the surfaceLut IIFE below, so makeLossNote()
+     (called from create()) and the context-loss handlers threw
+     ReferenceError — 3D never created live. Defensive: never throw,
+     fall back to the English string if the pack lookup fails or
+     returns the raw key. */
   function i18nText(key, fallback) {
-    return window.NicI18n ? window.NicI18n.t(key) : fallback;
+    try {
+      if (global.NicI18n && typeof global.NicI18n.t === "function") {
+        var text = global.NicI18n.t(key);
+        if (text && text !== key) return text;
+      }
+    } catch (err) { /* fall through to fallback */ }
+    return fallback;
   }
+
+  var surfaceLut = (function () {
     var colors = new Uint8Array(256 * 3), lime = [201, 244, 90], purple = [182, 122, 232], navy = [25, 29, 53];
     for (var i = 0; i < 256; i++) {
       var t = i / 255, left = t < 0.52 ? lime : purple, right = t < 0.52 ? purple : navy;
@@ -128,17 +141,27 @@
     return spriteTexture;
   }
 
+  /* DEMO FIX F1: cached probe, context released — see landscape3d.js. */
+  var supportedCache = null;
   function isSupported() {
+    if (supportedCache !== null) return supportedCache;
     if (global.Landscape3D && global.Landscape3D.isSupported) {
-      try { return global.Landscape3D.isSupported(); } catch (err) { /* fall through */ }
+      try { supportedCache = !!global.Landscape3D.isSupported(); return supportedCache; }
+      catch (err) { /* fall through */ }
     }
     if (!global.THREE || !global.THREE.WebGLRenderer) return false;
     try {
       var c = document.createElement("canvas");
-      return !!(c.getContext("webgl") || c.getContext("experimental-webgl"));
+      var gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+      supportedCache = !!gl;
+      if (gl) {
+        var ext = gl.getExtension("WEBGL_lose_context");
+        if (ext) ext.loseContext();
+      }
     } catch (err) {
-      return false;
+      supportedCache = false;
     }
+    return supportedCache;
   }
 
   function create(container, options) {
@@ -169,6 +192,13 @@
        on restore, and otherwise rebuild the renderer on a fresh canvas
        after a short wait. */
     var contextLost = false, restoreTimer = null, lossNote = null;
+    /* DEMO FIX F1: a renderer created while the host is hidden may
+       never present its canvas (drawn buffer, blank navy on screen —
+       reproduced with the Benchmarks cards). On the first visible
+       resize, swap to a fresh renderer/canvas via the context-loss
+       rebuild path, which presents correctly. */
+    var createdHidden = !(container.clientWidth && container.clientHeight);
+    var hiddenSwapDone = false;
     var RESTORE_WAIT_MS = 3000; /* then rebuild on a fresh canvas */
 
     /* Fix P1-D: skip redundant renders. render() is called from
@@ -283,11 +313,11 @@
       if (contextLost) return;
       contextLost = true;
       renderEpoch++; /* Fix P1-D: canvas is blank now; force next render */
-      makeLossNote().hidden = false;
+      try { makeLossNote().hidden = false; } catch (err) { /* DEMO FIX F1: loss handler must never throw */ }
       if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null; }
       restoreTimer = setTimeout(function () {
         restoreTimer = null;
-        if (!disposed && contextLost) rebuildRenderer();
+        try { if (!disposed && contextLost) rebuildRenderer(); } catch (err) { /* DEMO FIX F1: never throw */ }
       }, RESTORE_WAIT_MS);
     }
 
@@ -319,7 +349,8 @@
       }
       if (renderer) {
         detachContextHandlers();
-        try { renderer.dispose(); } catch (err) { /* already lost */ }
+        try { renderer.dispose(); renderer.forceContextLoss(); }
+        catch (err) { /* already lost */ } /* DEMO FIX F1: free the old context slot */
         if (renderer.domElement && renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }
@@ -502,6 +533,7 @@
 
     function setFrame(frame, trails) {
       if (disposed || !frame) return;
+      if (!width || !height) resize(); /* DEMO FIX F1 (M2): host was hidden at create() */
       var algo = frame.algorithm === "HHO" ? "HHO" : "SSA";
       var agentColor = algo === "HHO" ? [0.949, 0.631, 0.431] : [0.439, 0.776, 0.776];
       var best = null, pts = null, fit = frame.fitness || null;
@@ -694,14 +726,47 @@
 
     function resize() {
       if (disposed || !renderer) return;
-      var w = Math.max(50, container.clientWidth || 300);
-      var h = Math.max(50, container.clientHeight || 200);
+      /* DEMO FIX F1 (M2): created while the host is hidden, the old
+         code locked in a 300x200 fallback and the canvas backing
+         store stayed tiny, stretched blurry over the real stage.
+         While hidden, size nothing — ResizeObserver (or the next
+         setFrame/update) sizes to client size x pixel-ratio cap
+         once the host is shown. */
+      var cw = container.clientWidth, ch = container.clientHeight;
+      if (!cw || !ch) return;
+      if (createdHidden && !hiddenSwapDone) {
+        hiddenSwapDone = true;
+        contextLost = true; /* reuse rebuildRenderer's fresh-canvas swap */
+        try { rebuildRenderer(); } catch (err) { contextLost = false; }
+        return;
+      }
+      var w = Math.max(50, cw);
+      var h = Math.max(50, ch);
       if (w === width && h === height) return;
       width = w; height = h;
+      renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      /* DEMO FIX F1: setSize clears the drawing buffer; a handle
+         created while hidden rendered once at fallback size and the
+         signature guard could then skip the post-unhide render,
+         leaving a blank navy canvas. Force this render. */
+      renderEpoch++;
       render();
+      /* DEMO FIX F1: a frame rendered inside a ResizeObserver callback
+         (first visible size) can be dropped by the compositor,
+         leaving a blank navy canvas with a correctly drawn buffer.
+         Re-render on the next animation frame so it presents. */
+      if (typeof requestAnimationFrame !== "undefined") {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            if (disposed || !renderer || contextLost) return;
+            renderEpoch++;
+            render();
+          });
+        });
+      }
     }
 
     function dispose() {

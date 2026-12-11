@@ -7,13 +7,13 @@
   <meta name="description" content="A measured comparison of Salp Swarm Algorithm and Harris Hawks Optimization." data-i18n-content="chrome.aMeasuredComparisonOfSalpSwarm">
   <title data-i18n="chrome.nicLabSsaVsHho">NIC Lab · SSA vs HHO</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191d35'/%3E%3Cpath d='M4 9 Q11 26 16 26 Q21 26 28 9' fill='none' stroke='%23c9f45a' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='24.5' r='2.4' fill='%23b67ae8'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=2.3">
+  <link rel="stylesheet" href="/styles.css?v=2.4">
   <!-- Fix P2-LAZY: the Three.js stack (~173 KB wire, 80% of first load)
        is NOT loaded here. app.js injects three.min.js, OrbitControls and
        the landscape3d/sim3d module dynamically on the first 3D toggle
        (or on entering a page whose persisted preference is 3D), using
        the same ?v= versioned URLs so immutable caching is unchanged. -->
-  <script src="/app.js?v=3.8" defer></script>
+  <script src="/app.js?v=3.9" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="chrome.skipToContent">Skip to content</a>
@@ -26,7 +26,7 @@
           <svg viewBox="0 0 32 32" fill="none"><path d="M16 4.5 27 11v10L16 27.5 5 21V11L16 4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M16 9v14M9.5 12.8l13 7.4M22.5 12.8l-13 7.4" stroke="currentColor" stroke-width="1.3"/><circle cx="16" cy="16" r="3" fill="currentColor"/></svg>
         </span>
         <span class="brand-copy"><strong>NIC Lab</strong><span data-i18n="chrome.optimizationStudio">Optimization studio</span></span>
-        <span class="brand-pulse" aria-label="Local" data-i18n-aria="chrome.local"></span>
+        <span class="brand-pulse" aria-label="Workspace" data-i18n-aria="chrome.workspace"></span>
       </a>
 
       <div class="nav-caption" data-i18n="chrome.workspace">Workspace</div>
@@ -57,10 +57,10 @@
         <div class="breadcrumbs"><span data-i18n="chrome.workspace">Workspace</span><span class="crumb-sep">/</span><strong id="current-section">Overview</strong></div>
         <div class="topbar-actions">
           <span class="language-switcher"><label class="sr-only" for="language-select" data-i18n="chrome.language">Language</label><select id="language-select" class="language-select" data-i18n-aria="chrome.language" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="kn">ಕನ್ನಡ</option></select></span>
-          <span class="local-pill"><i></i><span data-i18n="chrome.runningLocally"> Running locally</span></span>
+          <span class="local-pill" id="status-pill" data-hostname-aware="status"><i></i><span id="status-pill-text" data-i18n="chrome.studyReady">Ready to run</span></span>
           <span class="topbar-divider"></span>
           <button class="quiet-button" id="top-run-button" title="New experiment" aria-label="New experiment" data-i18n-aria="chrome.newExperiment" data-i18n-title="chrome.newExperiment"><span data-i18n="chrome.newExperiment">New experiment</span><b>↗</b></button>
-          <span class="avatar" title="Local workspace" data-i18n-title="chrome.localWorkspace">N</span>
+          <span class="avatar" title="Workspace" data-i18n-title="chrome.workspace">N</span>
         </div>
       </header>
 
@@ -68,7 +68,7 @@
         <section class="view is-visible" id="view-overview">
           <div class="page-heading">
             <div><span class="eyebrow" data-i18n="overview.natureInspiredComputingAat">NATURE-INSPIRED COMPUTING · AAT</span><h1><span data-i18n="overview.research">Research, </span><em data-i18n="overview.inMotion">in motion.</em></h1><p data-i18n="overview.aFairReproducibleLookAtTwo">A fair, reproducible look at two population-based optimizers.</p></div>
-            <div class="heading-date"><span class="live-mark"></span><span data-i18n="overview.localWorkspace">Local workspace</span></div>
+            <div class="heading-date"><span class="live-mark"></span><span data-i18n="chrome.workspace">Workspace</span></div>
           </div>
 
           <div class="hero-panel">
@@ -162,7 +162,7 @@
               <div class="tip-card"><span class="eyebrow" data-i18n="experiment.aQuickTip">A QUICK TIP</span><p><span data-i18n="experiment.useAtLeast">Use at least </span><strong data-i18n="experiment.n30PairedRuns">30 paired runs</strong><span data-i18n="experiment.whenYouNeedAStableStatistical"> when you need a stable statistical comparison. Start with fewer runs to get a faster preview.</span></p></div>
             </aside>
           </div>
-          <footer class="page-footer"><span data-i18n="experiment.experimentLab">EXPERIMENT LAB</span><span data-i18n="experiment.resultsRemainInMemoryForThis">Results remain in memory for this local session.</span></footer>
+          <footer class="page-footer"><span data-i18n="experiment.experimentLab">EXPERIMENT LAB</span><span data-i18n="experiment.resultsRemainInMemoryForThis">Results remain in memory for this session.</span></footer>
         </section>
 
         <section class="view" id="view-simulation" hidden>
@@ -222,12 +222,12 @@
         </section>
 
         <section class="view" id="view-reports" hidden>
-          <div class="page-heading"><div><span class="eyebrow" data-i18n="reports.exportDocumentation06">EXPORT & DOCUMENTATION · 06</span><h1><span data-i18n="reports.makeTheFindings">Make the findings </span><em data-i18n="reports.portable">portable.</em></h1><p data-i18n="reports.exportMeasuredTrialsOrBuildA">Export measured trials or build a report from your completed experiments.</p></div><span class="heading-tag" data-i18n="reports.localExports">LOCAL EXPORTS</span></div>
+          <div class="page-heading"><div><span class="eyebrow" data-i18n="reports.exportDocumentation06">EXPORT & DOCUMENTATION · 06</span><h1><span data-i18n="reports.makeTheFindings">Make the findings </span><em data-i18n="reports.portable">portable.</em></h1><p data-i18n="reports.exportMeasuredTrialsOrBuildA">Export measured trials or build a report from your completed experiments.</p></div><span class="heading-tag" data-i18n="reports.localExports">EXPORTS</span></div>
           <div class="report-layout">
             <div class="surface-card report-builder"><div class="report-art"><div class="report-art-ring"></div><div class="report-art-label">NIC<br><span data-i18n="reports.labNote">LAB NOTE</span></div><span class="art-line art-line-one"></span><span class="art-line art-line-two"></span><span class="art-dot"></span></div><div class="report-builder-copy"><span class="eyebrow" data-i18n="reports.researchPdf">RESEARCH PDF</span><h2><span data-i18n="reports.fromRunData">From run data</span><br><span data-i18n="reports.toResearchNote">to research note.</span></h2><p data-i18n="reports.buildADetailedReportWithThe">Build a detailed report with the algorithm comparison, measured summary and convergence plots from completed studies.</p><div class="report-fields"><label class="field"><span><span data-i18n="reports.authorOrTeam">Author or team </span><small data-i18n="reports.optional">OPTIONAL</small></span><input id="report-author" type="text" maxlength="160" placeholder="Name or team" data-i18n-placeholder="reports.nameOrTeam"></label><label class="field"><span><span data-i18n="reports.institution">Institution </span><small data-i18n="reports.optional">OPTIONAL</small></span><input id="report-institution" type="text" maxlength="200" placeholder="Department or institution" data-i18n-placeholder="reports.departmentOrInstitution"></label></div><div class="report-actions"><button class="button button-purple" id="report-download" disabled><span data-i18n="reports.buildDownloadPdf">Build & download PDF </span><span>↓</span></button><span id="report-help">Complete at least one study to enable the report.</span></div></div></div>
             <div class="export-grid"><div class="export-card surface-card"><span class="export-icon icon-blue">⌗</span><span class="eyebrow" data-i18n="reports.runLevelData">RUN-LEVEL DATA</span><h3 data-i18n="reports.csvResults">CSV results</h3><p data-i18n="reports.everyTrialFinalFitnessEvaluationCount">Every trial, final fitness, evaluation count, elapsed time and convergence metric.</p><button class="text-button" id="report-csv" disabled><span data-i18n="reports.downloadCsv">Download CSV </span><span>↓</span></button></div><div class="export-card surface-card"><span class="export-icon icon-lime">↗</span><span class="eyebrow" data-i18n="reports.reproducibility">REPRODUCIBILITY</span><h3 data-i18n="reports.experimentSettings">Experiment settings</h3><p data-i18n="reports.theReportIncludesBenchmarkDimensionalityPopulation">The report includes benchmark, dimensionality, population, seed, budget mode and parameter variants.</p><button class="text-button" data-go="workbench"><span data-i18n="reports.reviewConfiguration">Review configuration </span><span>→</span></button></div></div>
           </div>
-          <footer class="page-footer"><span data-i18n="reports.reporting">REPORTING</span><span data-i18n="reports.theReportIsBuiltLocallyFrom">The report is built locally from this session’s measured data.</span></footer>
+          <footer class="page-footer"><span data-i18n="reports.reporting">REPORTING</span><span data-i18n="reports.theReportIsBuiltLocallyFrom">The report is built from this session’s measured data.</span></footer>
         </section>
       </main>
     </div>
