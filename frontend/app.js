@@ -2,6 +2,20 @@
   "use strict";
   var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchBusy: false, batchToken: 0, simulationEpoch: 0, transition: null, simTrails: [] };
   var PENDING_SUBMISSION_STORAGE_KEY = "nic-lab-pending-submit";
+  /* 3D Phase 1b: 2D/3D toggle for the benchmark landscapes (2D default).
+     The choice is persisted under its own localStorage key — never inside
+     the study config, so it can never leak into an API payload. */
+  var LANDSCAPE_MODE_KEY = "nic-lab-landscape-mode";
+  var landscape3dHandles = new Map(); /* id -> {handle, key, low, high, grid} */
+  var landscape3dFailed = false; /* a create() returning null disables 3D for the session */
+  /* 3D Phase 2b: 2D/3D toggle for the Live Simulation (2D default).
+     Same pattern as the benchmark landscapes: own localStorage key,
+     never inside the study config. 3D is only offered at d=2 (agents on
+     the surface) and d=3 (agents at x1,x2,x3, colour = fitness); d>3
+     stays 2D, because any 3D plot there would still be a projection. */
+  var SIM3D_MODE_KEY = "nic-lab-sim-mode";
+  var sim3dHandle = null; /* {handle, key, low, high, dim, algorithm} | null */
+  var sim3dFailed = false; /* a create() returning null disables 3D for the session */
   var jobStorageSyncTimer = null;
   var $ = function (selector, root) { return (root || document).querySelector(selector); };
   var $$ = function (selector, root) { return Array.from((root || document).querySelectorAll(selector)); };
@@ -158,6 +172,7 @@
     persistConfig();
   }
   function currentBenchmark() {
+    if (!state.meta) return null;
     return state.meta.benchmarks.find(function (b) { return b.key === $("#benchmark-select").value; }) || state.meta.benchmarks[0];
   }
   function setBoundsForBenchmark(force) {
@@ -224,6 +239,8 @@
     setDrawerOpen(false);
     setRailExpanded(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    if (previousView && previousView.id === "view-benchmarks" && name !== "benchmarks") disposeLandscape3D();
+    if (previousView && previousView.id === "view-simulation" && name !== "simulation") disposeSim3D();
     if (name === "benchmarks") {
       renderBenchmarkFeature(currentBenchmark());
     }
@@ -365,7 +382,7 @@
       card.type = "button";
       card.className = "benchmark-card";
       card.dataset.benchmark = bench.key;
-      card.innerHTML = '<canvas aria-hidden="true"></canvas><div class="benchmark-card-copy"><span>' + escapeHtml(bench.modality.split(",")[0]) + '</span><h3>' + escapeHtml(bench.name) + '</h3><p>' + escapeHtml(bench.description) + '</p><code class="benchmark-formula">' + escapeHtml(bench.formula) + '</code><span class="benchmark-hint">Select to inspect →</span></div>';
+      card.innerHTML = '<div class="landscape3d-host" hidden></div><canvas aria-hidden="true"></canvas><div class="benchmark-card-copy"><span>' + escapeHtml(bench.modality.split(",")[0]) + '</span><h3>' + escapeHtml(bench.name) + '</h3><p>' + escapeHtml(bench.description) + '</p><code class="benchmark-formula">' + escapeHtml(bench.formula) + '</code><span class="benchmark-hint">Select to inspect →</span></div>';
       card.addEventListener("click", function () {
         var restartSimulation = Boolean(state.snapshot && state.snapshot.benchmark !== bench.key);
         $("#benchmark-select").value = bench.key;
@@ -386,7 +403,7 @@
     $("#benchmark-feature-bounds").textContent = "[" + bench.lb + ", " + bench.ub + "]";
     $("#benchmark-feature-modality").textContent = bench.modality.split(",")[0];
     $("#benchmark-feature-optimum").textContent = "(" + bench.optimum + ", …, " + bench.optimum + ")";
-    drawLandscape($("#benchmark-feature-canvas"), bench.key, bench.lb, bench.ub);
+    renderLandscapeSurface("feature", $("#benchmark-feature-3d"), $("#benchmark-feature-canvas"), bench.key, bench.lb, bench.ub, 100);
     renderBenchmarkCanvases();
   }
   function objective(key, x, y) {
@@ -474,12 +491,269 @@
       var bench=state.meta.benchmarks.find(function(b){return b.key===card.dataset.benchmark;});
       if(!bench)return;
       card.classList.toggle("is-selected",bench.key===$("#benchmark-select").value);
-      drawLandscape($("canvas",card),bench.key,bench.lb,bench.ub);
+      renderLandscapeSurface(bench.key, $(".landscape3d-host",card), $("canvas",card), bench.key, bench.lb, bench.ub, 60);
     });
   }
   function drawHero() {
     var bench = state.meta.benchmarks.find(function(b){return b.key==="rastrigin";});
     drawLandscape($("#hero-landscape"),"rastrigin",-5.12,5.12,[[-2.2,1.5],[-1.3,-1],[-.1,2.2],[1.4,-.6],[2.7,1]], [0,0]);
+  }
+  /* 3D Phase 1b: the hero canvas stays 2D on purpose — it is a decorative
+     illustration, not a benchmark landscape, and the task scope is the
+     Benchmarks page only. */
+  function landscapeSupported() {
+    if (landscape3dFailed) return false;
+    return Boolean(window.Landscape3D && window.Landscape3D.isSupported && window.Landscape3D.isSupported());
+  }
+  function getLandscapeMode() {
+    var saved = null;
+    try { saved = localStorage.getItem(LANDSCAPE_MODE_KEY); } catch (err) { saved = null; }
+    return saved === "3d" ? "3d" : "2d";
+  }
+  function applyLandscapeModeUI() {
+    var mode = getLandscapeMode();
+    var supported = landscapeSupported();
+    var btn2d = $("#landscape-2d-btn"), btn3d = $("#landscape-3d-btn");
+    if (btn2d) btn2d.setAttribute("aria-pressed", mode === "2d" ? "true" : "false");
+    if (btn3d) {
+      btn3d.setAttribute("aria-pressed", mode === "3d" ? "true" : "false");
+      btn3d.disabled = !supported;
+      btn3d.title = supported ? "" : "3D needs WebGL, which this browser can't provide";
+    }
+    var note = $("#benchmark-section-note");
+    if (note) note.textContent = mode === "3d" && supported
+      ? "Interactive 3D surfaces · drag the large landscape to rotate · measured runs use all dimensions"
+      : "Illustrative 2D slices · measured runs use all dimensions";
+    var webglNote = $("#landscape-webgl-note");
+    if (webglNote) webglNote.hidden = supported;
+    var show3d = mode === "3d" && supported;
+    var axisX = $("#feature-axis-x"), axisY = $("#feature-axis-y"), hint3d = $("#feature-3d-hint");
+    if (axisX) axisX.hidden = show3d;
+    if (axisY) axisY.hidden = show3d;
+    if (hint3d) hint3d.hidden = !show3d;
+  }
+  function setLandscapeMode(mode) {
+    if (mode !== "2d" && mode !== "3d") return;
+    if (mode === "3d" && !landscapeSupported()) { notify("3D surfaces need WebGL — this browser can't provide them.", true); return; }
+    try { localStorage.setItem(LANDSCAPE_MODE_KEY, mode); } catch (err) { /* private mode: keep the session-only choice */ }
+    if (mode === "2d") disposeLandscape3D();
+    applyLandscapeModeUI();
+    announce(mode === "3d" ? "3D landscape view on." : "2D landscape view on.");
+    if ($("#view-benchmarks").classList.contains("is-visible")) renderBenchmarkFeature(currentBenchmark());
+  }
+  function wireLandscapeToggle() {
+    var btn2d = $("#landscape-2d-btn"), btn3d = $("#landscape-3d-btn");
+    if (btn2d) btn2d.addEventListener("click", function () { setLandscapeMode("2d"); });
+    if (btn3d) btn3d.addEventListener("click", function () { setLandscapeMode("3d"); });
+  }
+  /* Render one landscape surface, 2D or 3D. `id` is the handle key
+     ("feature" or a benchmark key); `grid` is the surface resolution
+     (100 feature, 60 cards). In 3D mode an existing handle for the same
+     benchmark/bounds is resized (cheap — the module's ResizeObserver
+     already watches the host); otherwise it is updated or created. A
+     null create() falls back to 2D for the rest of the session. */
+  function renderLandscapeSurface(id, host, canvas, key, low, high, grid) {
+    var record = landscape3dHandles.get(id);
+    var want3d = getLandscapeMode() === "3d" && landscapeSupported()
+      && $("#view-benchmarks").classList.contains("is-visible");
+    if (!want3d) {
+      if (record) { record.handle.dispose(); landscape3dHandles.delete(id); }
+      if (host) host.hidden = true;
+      if (canvas) { canvas.hidden = false; drawLandscape(canvas, key, low, high); }
+      return;
+    }
+    if (record && record.key === key && record.low === low && record.high === high && record.grid === grid) {
+      record.handle.resize();
+    } else if (record) {
+      record.handle.update({ key: key, low: low, high: high, grid: grid });
+      record.key = key; record.low = low; record.high = high; record.grid = grid;
+    } else {
+      var handle = window.Landscape3D.create(host, { key: key, low: low, high: high, grid: grid });
+      if (!handle) {
+        landscape3dFailed = true;
+        applyLandscapeModeUI();
+        if (host) host.hidden = true;
+        if (canvas) { canvas.hidden = false; drawLandscape(canvas, key, low, high); }
+        return;
+      }
+      landscape3dHandles.set(id, { handle: handle, key: key, low: low, high: high, grid: grid });
+    }
+    if (host) host.hidden = false;
+    if (canvas) canvas.hidden = true;
+  }
+  function disposeLandscape3D() {
+    landscape3dHandles.forEach(function (record) { try { record.handle.dispose(); } catch (err) { /* already gone */ } });
+    landscape3dHandles.clear();
+  }
+  /* 3D Phase 2b: simulation view mode. The dimension is read from the
+     frame payload itself (Phase 2a): positions3d present -> d=3,
+     fitness present without positions3d -> d=2, neither -> d>3 (no 3D).
+     Reading it from the payload — not from the form config — keeps a
+     restored simulation honest even if the form has since changed. */
+  function simDim(snapshot) {
+    if (!snapshot) return 0;
+    if (snapshot.positions3d && snapshot.positions3d.length) return 3;
+    if (snapshot.fitness && snapshot.fitness.length) return 2;
+    return 0;
+  }
+  function sim3dSupported() {
+    if (sim3dFailed) return false;
+    return Boolean(window.Sim3D && window.Sim3D.isSupported && window.Sim3D.isSupported());
+  }
+  function getSimMode() {
+    var saved = null;
+    try { saved = localStorage.getItem(SIM3D_MODE_KEY); } catch (err) { saved = null; }
+    return saved === "3d" ? "3d" : "2d";
+  }
+  function sim3dAvailable() {
+    var dim = simDim(state.snapshot);
+    return sim3dSupported() && (dim === 2 || dim === 3);
+  }
+  function wantSim3d() {
+    /* Never build a WebGL renderer for a hidden view: restoreLastSimulation
+       runs on every page load (even /overview), and a 3D render into the
+       hidden simulation stage would leave a live canvas behind. This
+       mirrors renderLandscapeSurface's is-visible guard. */
+    return getSimMode() === "3d" && sim3dAvailable()
+      && $("#view-simulation").classList.contains("is-visible");
+  }
+  function applySimModeUI() {
+    var mode = getSimMode();
+    var supported = sim3dSupported();
+    var dim = simDim(state.snapshot);
+    var btn2d = $("#sim-2d-btn"), btn3d = $("#sim-3d-btn");
+    if (btn2d) btn2d.setAttribute("aria-pressed", mode === "2d" ? "true" : "false");
+    if (btn3d) {
+      btn3d.setAttribute("aria-pressed", mode === "3d" ? "true" : "false");
+      /* No snapshot yet: allow choosing 3D — the first 3D-capable frame
+         enables it, and a d>3 frame falls back to 2D with a note. */
+      btn3d.disabled = !supported || (state.snapshot && dim !== 2 && dim !== 3);
+      btn3d.title = !supported ? "3D needs WebGL, which this browser can't provide"
+        : (state.snapshot && dim !== 2 && dim !== 3) ? "3D is available for 2- and 3-dimensional searches"
+        : "";
+    }
+    var note = $("#sim-view-note");
+    if (note) {
+      if (!supported) {
+        note.hidden = false;
+        note.textContent = "3D needs WebGL — this browser can't provide it, so the simulation stays in 2D.";
+      } else if (state.snapshot && dim !== 2 && dim !== 3) {
+        var cfgDim = state.config && Number.isFinite(Number(state.config.dim)) ? Number(state.config.dim) : null;
+        note.hidden = false;
+        note.textContent = "3D is available for 2- and 3-dimensional searches — this one runs in "
+          + (cfgDim ? cfgDim + " dimensions" : "more than 3 dimensions") + ", so it stays in 2D.";
+      } else if (mode === "3d") {
+        note.hidden = false;
+        note.textContent = dim === 3
+          ? "3D · agents at (x₁, x₂, x₃), colour = fitness · drag to rotate · scroll to zoom"
+          : "3D · agents sit on the landscape surface (height = fitness) · drag to rotate · scroll to zoom";
+      } else {
+        note.hidden = true;
+        note.textContent = "";
+      }
+    }
+    var explain = $("#sim-explain p");
+    if (explain) {
+      if (mode === "3d" && dim === 3) explain.textContent = "Agents are plotted at (x₁, x₂, x₃); colour encodes fitness (lime = low, navy = high). No surface is drawn — at three dimensions the landscape underneath would still be a 2D slice.";
+      else if (mode === "3d" && dim === 2) explain.textContent = "Agents sit on the landscape surface — height is log-scaled fitness, so you can watch the population climb and descend.";
+      else explain.textContent = "For dimensions above two, the canvas shows the first two coordinates. Fitness is still evaluated in the full configured dimension.";
+    }
+    syncResetViewButton();
+  }
+  function setSimMode(mode) {
+    if (mode !== "2d" && mode !== "3d") return;
+    if (mode === "3d" && !sim3dSupported()) { notify("3D needs WebGL — this browser can't provide it.", true); return; }
+    if (mode === "3d" && state.snapshot && simDim(state.snapshot) !== 2 && simDim(state.snapshot) !== 3) {
+      notify("3D is available for 2- and 3-dimensional searches.", true); return;
+    }
+    try { localStorage.setItem(SIM3D_MODE_KEY, mode); } catch (err) { /* private mode: keep the session-only choice */ }
+    if (mode === "2d") disposeSim3D();
+    applySimModeUI();
+    announce(mode === "3d" ? "3D simulation view on." : "2D simulation view on.");
+    if (state.snapshot) drawSimulation();
+  }
+  function wireSimToggle() {
+    var btn2d = $("#sim-2d-btn"), btn3d = $("#sim-3d-btn");
+    if (btn2d) btn2d.addEventListener("click", function () { setSimMode("2d"); });
+    if (btn3d) btn3d.addEventListener("click", function () { setSimMode("3d"); });
+    /* Fix D: Reset view restores the default camera orientation. */
+    var resetViewBtn = $("#sim-reset-view-btn");
+    if (resetViewBtn) resetViewBtn.addEventListener("click", function () {
+      resetSim3DView();
+      announce("3D view reset to the default angle.");
+    });
+  }
+  /* Fix D: restore the default 3D camera orientation. No-op without a
+     live 3D handle (2D mode, or no simulation yet). */
+  function resetSim3DView() {
+    if (sim3dHandle && sim3dHandle.handle && sim3dHandle.handle.resetView) {
+      try { sim3dHandle.handle.resetView(); } catch (err) { /* keep the current frame */ }
+    }
+  }
+  /* Fix D: the Reset view button is only meaningful in 3D mode, and only
+     clickable once a 3D view exists. Called from applySimModeUI and
+     whenever the 3D handle is created or disposed. */
+  function syncResetViewButton() {
+    var btn = $("#sim-reset-view-btn");
+    if (!btn) return;
+    var dim = simDim(state.snapshot);
+    var show = getSimMode() === "3d" && sim3dSupported()
+      && (!state.snapshot || dim === 2 || dim === 3);
+    btn.hidden = !show;
+    btn.disabled = !sim3dHandle;
+  }
+  /* Render one simulation frame in 3D. The handle is recreated when the
+     benchmark, bounds or dimension changes; otherwise the module updates
+     its points in place. Returns false when no 3D view could be created
+     — the caller then falls back to the 2D canvas. */
+  function renderSim3D(snapshot, points) {
+    var host = $("#simulation-3d"), canvas = $("#simulation-canvas");
+    var dim = simDim(snapshot);
+    var key = snapshot.benchmark, low = snapshot.bounds[0], high = snapshot.bounds[1];
+    var rec = sim3dHandle;
+    if (rec && (rec.key !== key || rec.low !== low || rec.high !== high || rec.dim !== dim)) {
+      rec.handle.dispose(); sim3dHandle = null; rec = null;
+    }
+    if (!rec) {
+      if (!host) return false;
+      var handle = window.Sim3D.create(host, { key: key, low: low, high: high, dim: dim, algorithm: snapshot.algorithm });
+      if (!handle) {
+        sim3dFailed = true;
+        applySimModeUI();
+        return false;
+      }
+      sim3dHandle = { handle: handle, key: key, low: low, high: high, dim: dim, algorithm: snapshot.algorithm };
+      rec = sim3dHandle;
+    } else if (rec.algorithm !== snapshot.algorithm) {
+      /* Fix D: an algorithm change keeps the same 3D handle, so a camera
+         orbited to a grazing angle under the old algorithm would stay
+         edge-on for the new run — restore the default orientation. */
+      resetSim3DView();
+      rec.algorithm = snapshot.algorithm;
+    }
+    syncResetViewButton();
+    rec.handle.setFrame({
+      positions: points,
+      positions3d: dim === 3 ? points : null,
+      fitness: snapshot.fitness || null,
+      best_pos: snapshot.best_pos,
+      best_pos3d: snapshot.best_pos3d || null,
+      best_fit: snapshot.best_fit,
+      algorithm: snapshot.algorithm
+    }, state.simTrails);
+    if (host) host.hidden = false;
+    if (canvas) canvas.hidden = true;
+    return true;
+  }
+  function disposeSim3D() {
+    if (sim3dHandle) {
+      try { sim3dHandle.handle.dispose(); } catch (err) { /* already gone */ }
+      sim3dHandle = null;
+    }
+    syncResetViewButton();
+    var host = $("#simulation-3d"), canvas = $("#simulation-canvas");
+    if (host) host.hidden = true;
+    if (canvas) canvas.hidden = false;
   }
   function renderChart(series) {
     var container=$("#convergence-chart");
@@ -781,7 +1055,10 @@
     state.simulationId=snapshot.id||state.simulationId;
     snapshot.id=state.simulationId;
     if(animate&&previous&&previous.positions&&snapshot.positions){
-      state.transition={from:previous.positions,to:snapshot.positions,start:performance.now(),duration:Math.max(16,Number($("#sim-speed").value)||36)};
+      // 3D Phase 2b: interpolate the full coordinates (positions3d at
+      // d=3, plain positions otherwise). The 2D renderer only reads
+      // [0] and [1], so a 3-coord array is safe there too.
+      state.transition={from:previous.positions3d||previous.positions,to:snapshot.positions3d||snapshot.positions,start:performance.now(),duration:Math.max(16,Number($("#sim-speed").value)||36)};
     }else state.transition=null;
     state.snapshot=snapshot;
     $("#sim-algorithm").value=snapshot.algorithm;
@@ -796,7 +1073,9 @@
       var sMinX=Infinity,sMaxX=-Infinity,sMinY=Infinity,sMaxY=-Infinity;
       snapshot.positions.forEach(function(p){if(p[0]<sMinX)sMinX=p[0];if(p[0]>sMaxX)sMaxX=p[0];if(p[1]<sMinY)sMinY=p[1];if(p[1]>sMaxY)sMaxY=p[1];});
       $("#sim-spread").textContent=fmt(Math.max(sMaxX-sMinX,sMaxY-sMinY),3);
-      state.simTrails.push(snapshot.positions);
+      // 3D Phase 2b: keep the full coordinates in the trail history
+      // (positions3d at d=3); the 2D renderer only reads [0] and [1].
+      state.simTrails.push(snapshot.positions3d||snapshot.positions);
       if(state.simTrails.length>8)state.simTrails.shift();
     } else {
       $("#sim-spread").textContent="—";
@@ -811,6 +1090,9 @@
     // W3-5: announce completion once, on the not-done -> done transition
     // (the per-frame iteration counter is deliberately not live).
     if(snapshot.done&&(!previous||!previous.done))announce("Simulation complete: "+snapshot.algorithm+" reached the search budget at iteration "+number.format(snapshot.iteration)+", best fitness "+fmt(snapshot.best_fit,4)+".");
+    // 3D Phase 2b: the frame may change what the 3D toggle can offer
+    // (a new sim at another dimension), so refresh it before drawing.
+    applySimModeUI();
     drawSimulation();
     if(state.transition||state.playing)scheduleSimulationFrame();
   }
@@ -830,7 +1112,17 @@
     syncSimulationControls();
     try {
       var snapshot=await request("/api/v1/simulations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(simulationPayload())});
-      if(epoch===state.simulationEpoch)updateSimulation(snapshot,false);
+      if(epoch===state.simulationEpoch){
+        updateSimulation(snapshot,false);
+        /* Fix D3: a fresh start is a new run even when the algorithm is
+           unchanged — renderSim3D only resets the camera on algorithm
+           change, so a camera orbited to a grazing angle would otherwise
+           stay edge-on for the restarted run (Wave C 2b / Wave D2 1b).
+           resetSim3DView() is a no-op in 2D mode or without a live 3D
+           handle, and it runs after updateSimulation so the handle and
+           its first frame already exist. */
+        resetSim3DView();
+      }
     } catch(err){if(epoch===state.simulationEpoch){restoreSimulationSelection(state.snapshot);notify(err.message,true);}}
     finally{if(epoch===state.simulationEpoch){state.simulationBusy=false;syncSimulationControls();}}
   }
@@ -866,6 +1158,7 @@
     $("#sim-fitness").textContent="—";
     $("#sim-fes").textContent="—";
     $("#sim-spread").textContent="—";
+    disposeSim3D();
     var zoomBadge=$("#canvas-zoom");
     if(zoomBadge){zoomBadge.hidden=true;zoomBadge.textContent="";}
     $("#sim-progress-bar").style.width="0%";
@@ -936,7 +1229,7 @@
     syncSimulationControls();
     try{
       var snapshot=await request("/api/v1/simulations/"+simId+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-      if(epoch===state.simulationEpoch&&simId===state.simulationId){updateSimulation(snapshot,true);announce("Simulation reset.");}
+      if(epoch===state.simulationEpoch&&simId===state.simulationId){updateSimulation(snapshot,true);resetSim3DView();announce("Simulation reset.");}
     }catch(err){if(epoch===state.simulationEpoch&&simId===state.simulationId)showSimulationRequestError(err);}
     finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();}}
   }
@@ -946,8 +1239,36 @@
     if(state.transition){
       var progress=Math.max(0,Math.min(1,((now||performance.now())-state.transition.start)/state.transition.duration));
       var eased=progress*progress*(3-2*progress);
-      points=state.transition.from.map(function(point,index){return [point[0]+(state.transition.to[index][0]-point[0])*eased,point[1]+(state.transition.to[index][1]-point[1])*eased];});
+      // 3D Phase 2b: blend every coordinate, not just the first two —
+      // at d=3 the third coordinate interpolates too. Identical result
+      // for 2-coord frames.
+      points=state.transition.from.map(function(point,index){
+        var target=state.transition.to[index]||point;
+        return point.map(function(v,i){
+          var tv=target[i]===undefined?v:target[i];
+          return v+(tv-v)*eased;
+        });
+      });
     }
+    // 3D Phase 2b: when 3D is wanted and the frame can offer it, render
+    // in 3D and skip the 2D path entirely. A failed create() falls
+    // through to 2D (sim3dFailed is set, so it won't retry each frame).
+    if(wantSim3d()){
+      var hint3d=$("#sim-3d-hint");
+      if(hint3d)hint3d.hidden=false;
+      var xl=$("#canvas-xlabel");
+      if(xl)xl.textContent=simDim(snapshot)===3?"x₁ → · x₂ · x₃ · colour = fitness":"x₁ → · x₂ · height = fitness";
+      var yl=$("#canvas-ylabel");
+      if(yl)yl.hidden=true;
+      var zoomBadge3d=$("#canvas-zoom");
+      if(zoomBadge3d){zoomBadge3d.hidden=true;zoomBadge3d.textContent="";}
+      if(renderSim3D(snapshot,points))return;
+      if(hint3d)hint3d.hidden=true;
+      if(yl)yl.hidden=false;
+    }
+    // A 3D handle from an earlier frame (e.g. the sim changed to d>3)
+    // must not linger over the 2D canvas.
+    if(sim3dHandle)disposeSim3D();
     var bench=state.meta.benchmarks.find(function(b){return b.key===snapshot.benchmark;});
     // P2-1: auto-zoom to the population bounding box once the spread drops,
     // so a converged population stays visible instead of collapsing into one
@@ -1096,18 +1417,23 @@
   function resizeCanvases() {
     drawHero();
     renderBenchmarkCanvases();
+    if (sim3dHandle) sim3dHandle.handle.resize();
     if(state.snapshot)drawSimulation();
     if(state.result && $("#view-insights").classList.contains("is-visible")) renderChart(state.result.curves);
   }
   async function initialize() {
     try {
+      wireNavigation();
+      wireLandscapeToggle();
+      applyLandscapeModeUI();
+      wireSimToggle();
+      applySimModeUI();
       state.meta=await request("/api/v1/meta");
       renderBenchmarks();
       var saved=null;
       try{saved=JSON.parse(localStorage.getItem("nic-lab-config")||"null");}catch(_err){saved=null;}
       setConfig(saved||state.meta.defaults);
       $("#sim-benchmark").value=state.config.func_key;
-      wireNavigation();
       syncRoute(true);
       drawHero();
       restoreLastJob();

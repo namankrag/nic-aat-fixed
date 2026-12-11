@@ -274,12 +274,21 @@ def _run_experiment(job_id: str, cfg: ExperimentConfig) -> None:
 
 
 def snapshot_payload(sim: dict) -> dict:
-    """Return only the UI projection; keep full algorithm state on the server."""
+    """Return only the UI projection; keep full algorithm state on the server.
+
+    3D (Phase 2): at dim 2 the payload also carries per-agent fitness, so the
+    frontend can plot agents on the landscape with z = fitness (log-scaled
+    the same way as the 2D heatmap heights); at dim 3 it also carries the
+    first three coordinates plus the best position in 3D. Above dim 3 the
+    payload is exactly the 2D one — any 3D plot there would still be a
+    projection, so the 3D view stays disabled. The existing 2D fields are
+    unchanged at every dimension.
+    """
     algo = sim["algo"]
     snap = algo.history[-1]
     total = algo.max_fes or algo.max_iter or 1
     current = snap["fes"] if algo.max_fes is not None else snap["iteration"]
-    return {
+    payload = {
         "algorithm": sim["name"],
         "iteration": snap["iteration"],
         "best_fit": snap["best_fit"],
@@ -291,6 +300,14 @@ def snapshot_payload(sim: dict) -> dict:
         "bounds": [float(algo.lb[0]), float(algo.ub[0])],
         "benchmark": sim["cfg"].func_key,
     }
+    if algo.dim in (2, 3):
+        # algo.fit is the per-agent fitness array, kept current by both
+        # optimisers and aligned with algo.X at the same timestep.
+        payload["fitness"] = [float(f) for f in algo.fit]
+    if algo.dim == 3:
+        payload["positions3d"] = algo.X[:, :3].tolist()
+        payload["best_pos3d"] = snap["best_pos"][:3].tolist()
+    return payload
 
 
 def frontend_file(filename: str, media_type: str | None = None) -> FileResponse:
@@ -401,6 +418,31 @@ def styles_file():
 @page_router.get("/app.js")
 def script_file():
     return frontend_file("app.js", "text/javascript")
+
+
+# 3D Phase 1a: serve the vendored Three.js + surface module. These must be
+# explicit routes — the SPA fallback below would otherwise serve index.html
+# for them. Same-origin, so the app's script-src 'self' CSP covers them.
+@page_router.get("/landscape3d.js")
+def landscape3d_file():
+    return frontend_file("landscape3d.js", "text/javascript")
+
+
+@page_router.get("/vendor/three.min.js")
+def three_file():
+    return frontend_file("vendor/three.min.js", "text/javascript")
+
+
+@page_router.get("/vendor/OrbitControls.js")
+def orbit_controls_file():
+    return frontend_file("vendor/OrbitControls.js", "text/javascript")
+
+
+# 3D Phase 2b: serve the simulation 3D module (same SPA-fallback reason
+# as above — explicit route, same-origin, covered by script-src 'self').
+@page_router.get("/sim3d.js")
+def sim3d_file():
+    return frontend_file("sim3d.js", "text/javascript")
 
 
 app.include_router(page_router)

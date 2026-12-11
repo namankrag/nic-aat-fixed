@@ -126,6 +126,60 @@ def test_simulation_step_batch_and_reset_are_consistent(isolated_simulations):
     assert service.reset_simulation(sim_id)["iteration"] == 0
 
 
+def test_simulation_payload_carries_3d_data(isolated_simulations):
+    """3D Phase 2a: d=2 frames carry per-agent fitness, d=3 frames carry xyz
+    + fitness + best_pos3d, and d>3 frames are exactly the old 2D payload."""
+    from core.benchmarks import BENCHMARKS, Objective
+
+    def expected_fitness(payload, positions):
+        """Re-evaluate the payload benchmark at the given positions."""
+        return Objective(BENCHMARKS[payload["benchmark"]].func)(np.array(positions))
+
+    # d=2: fitness per agent, aligned with positions, matching the objective.
+    created = create_simulation({
+        "algorithm": "SSA",
+        "config": {"dim": 2, "pop_size": 4, "max_iter": 5, "runs": 1},
+    })
+    assert len(created["positions"]) == 4
+    assert all(len(p) == 2 for p in created["positions"])
+    assert len(created["fitness"]) == 4
+    assert all(np.isfinite(created["fitness"]))
+    assert np.allclose(created["fitness"], expected_fitness(created, created["positions"]))
+    assert "positions3d" not in created and "best_pos3d" not in created
+    stepped = service.step_simulation(created["id"])
+    assert len(stepped["fitness"]) == 4
+    assert np.allclose(
+        stepped["fitness"], expected_fitness(stepped, stepped["positions"])
+    )
+
+    # d=3: xyz per agent + fitness + best position in 3D.
+    created3 = create_simulation({
+        "algorithm": "HHO",
+        "config": {"dim": 3, "pop_size": 4, "max_iter": 5, "runs": 1},
+    })
+    assert len(created3["positions3d"]) == 4
+    assert all(len(p) == 3 for p in created3["positions3d"])
+    assert len(created3["fitness"]) == 4
+    assert all(np.isfinite(created3["fitness"]))
+    assert np.allclose(
+        created3["fitness"], expected_fitness(created3, created3["positions3d"])
+    )
+    assert len(created3["best_pos3d"]) == 3
+    assert created3["positions3d"][0][:2] == created3["positions"][0]
+    assert created3["best_pos3d"][:2] == created3["best_pos"]
+
+    # d>3: payload unchanged — no 3D fields at all.
+    created5 = create_simulation({
+        "algorithm": "SSA",
+        "config": {"dim": 5, "pop_size": 4, "max_iter": 5, "runs": 1},
+    })
+    assert "fitness" not in created5
+    assert "positions3d" not in created5
+    assert "best_pos3d" not in created5
+    assert len(created5["positions"]) == 4
+    assert all(len(p) == 2 for p in created5["positions"])
+
+
 def test_simulation_capacity_refuses_to_evict_a_pending_create_response(isolated_simulations, monkeypatch):
     monkeypatch.setattr(service, "MAX_STORED_SIMULATIONS", 1)
     pending_response = BackgroundTasks()
