@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
@@ -41,6 +42,11 @@ RESULTS: dict[str, dict] = {}
 # A job id is unique per run and a completed job's record never changes,
 # so a cached PDF stays valid until the job itself is evicted.
 PDF_CACHE: dict[tuple[str, str, str, str], bytes] = {}
+# PDF SPEED B: in-flight builds keyed like PDF_CACHE. Concurrent requests
+# for the same key share one build (leader builds, followers wait on the
+# event) instead of serializing duplicate builds on PDF_BUILD_LOCK.
+# Value: [done_event, pdf_bytes_or_None, exception_or_None].
+PDF_INFLIGHT: dict[tuple[str, str, str, str], list] = {}
 
 FORMULAS = {
     "sphere": "f(x) = Σ xᵢ²",
@@ -234,6 +240,90 @@ def _curve_summary(curves: dict) -> dict:
     return output
 
 
+def _get_or_build_pdf(cache_key: tuple[str, str, str, str], record: dict) -> bytes:
+    """Return the PDF for cache_key, building it once if needed.
+
+    PDF SPEED B de-dupe: the first caller for a key becomes the leader and
+    builds under PDF_BUILD_LOCK (C1: Matplotlib mathtext cache is not
+    thread-safe); concurrent callers for the same key wait on the leader's
+    event and share its result/exception instead of queueing a second
+    identical build. Different keys still serialize on PDF_BUILD_LOCK.
+    """
+    job_id, author, institution, lang = cache_key
+    while True:
+        with LOCK:
+            cached = PDF_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+            entry = PDF_INFLIGHT.get(cache_key)
+            if entry is None:
+                entry = [threading.Event(), None, None]
+                PDF_INFLIGHT[cache_key] = entry
+                break  # leader
+        entry[0].wait()  # follower: share the leader's build
+        if entry[2] is not None:
+            raise entry[2]
+        if entry[1] is not None:
+            return entry[1]
+        # Leader finished without a result (should not happen); retry.
+    try:
+        from report.pdf_report import build_report
+
+        # C2: build from the requesting job's own study only; a benchmark
+        # this job did not run is omitted, never borrowed from another job.
+        all_results = {record["cfg"].func_key: (record["df"], record["curves"])}
+        with PDF_BUILD_LOCK:
+            # Pass lang only when the renderer accepts it; inspect avoids
+            # masking internal TypeErrors.
+            build_kwargs = {"author": author, "institution": institution}
+            if "lang" in inspect.signature(build_report).parameters:
+                build_kwargs["lang"] = lang
+            pdf = build_report(record["cfg"], all_results, **build_kwargs)
+    except BaseException as exc:
+        entry[2] = exc
+        with LOCK:
+            PDF_INFLIGHT.pop(cache_key, None)
+        entry[0].set()
+        raise
+    entry[1] = pdf
+    with LOCK:
+        # Skip caching if the job was evicted mid-build; the caller still
+        # gets its bytes, but a dead job's PDF must not resurrect in cache.
+        if job_id in JOBS:
+            PDF_CACHE[cache_key] = pdf
+            # Bound the cache like the job store; evict oldest first.
+            while len(PDF_CACHE) > MAX_STORED_JOBS:
+                PDF_CACHE.pop(next(iter(PDF_CACHE)))
+        PDF_INFLIGHT.pop(cache_key, None)
+    entry[0].set()
+    return pdf
+
+
+def _prebuild_pdf(job_id: str) -> None:
+    """PDF SPEED B: warm the English (no author/institution) PDF cache in
+    the background after a job completes, so the first Download click is a
+    cache hit instead of a 20-43 s free-tier build. Low priority: brief
+    delay first so an immediate user download wins PDF_BUILD_LOCK, and skip
+    entirely if any build for this job is already in flight. Failures are
+    logged, never raised; one build at a time via the shared lock/dedupe.
+    """
+    time.sleep(3)
+    try:
+        cache_key = (job_id, "", "", "en")
+        with LOCK:
+            job = JOBS.get(job_id)
+            record = job.get("record") if job else None
+            if not record or job.get("state") != "complete":
+                return
+            if cache_key in PDF_CACHE:
+                return
+            if any(key[0] == job_id for key in PDF_INFLIGHT):
+                return
+        _get_or_build_pdf(cache_key, record)
+    except Exception:
+        logger.exception("PDF pre-build failed for job %s", job_id)
+
+
 def _run_experiment(job_id: str, cfg: ExperimentConfig) -> None:
     with LOCK:
         JOBS[job_id]["state"] = "running"
@@ -273,6 +363,12 @@ def _run_experiment(job_id: str, cfg: ExperimentConfig) -> None:
                 "result": json_safe(result),
                 "record": record,
             })
+        # PDF SPEED B: pre-build the English PDF off the completion path;
+        # daemon thread, never blocks the job response or the worker.
+        threading.Thread(
+            target=_prebuild_pdf, args=(job_id,),
+            name=f"nic-pdf-prebuild-{job_id[:8]}", daemon=True,
+        ).start()
     except Exception as exc:  # Report algorithm failures through the job status.
         with LOCK:
             JOBS[job_id].update({
@@ -624,8 +720,6 @@ def job_report(job_id: str, author: str = "", institution: str = "", lang: str =
         ready = bool(job.get("result"))
     if not record or not ready:
         raise HTTPException(status_code=409, detail="Run the experiment before generating a report.")
-    from report.pdf_report import build_report
-
     author = author[:160]
     institution = institution[:200]
     # PDF follows the website language; unknown/absent values fall back to
@@ -636,39 +730,16 @@ def job_report(job_id: str, author: str = "", institution: str = "", lang: str =
     # P2-77: same job + same author/institution/lang = identical PDF; serve
     # the cached bytes instead of rebuilding all Matplotlib figures.
     cache_key = (job_id, author, institution, lang)
-    with LOCK:
-        cached = PDF_CACHE.get(cache_key)
-    if cached is not None:
-        return Response(cached, media_type="application/pdf", headers={
-            "Content-Disposition": f'attachment; filename="{filename}"'
-        })
-    # C2: build the report from the requesting job's own study only.
-    # RESULTS holds every job's study (keyed by job id); pulling all of
-    # it in here mixed other jobs' benchmarks into this job's PDF and
-    # stated this job's config for all of them. A benchmark this job did
-    # not run is omitted, never borrowed from another job.
-    all_results = {record["cfg"].func_key: (record["df"], record["curves"])}
     try:
-        # C1: serialize builds — Matplotlib's mathtext cache is not
-        # thread-safe, and overlapping builds all 500'd.
-        with PDF_BUILD_LOCK:
-            # Pass lang only when the renderer accepts it (parallel wave
-            # adds the keyword); inspect avoids masking internal TypeErrors.
-            build_kwargs = {"author": author, "institution": institution}
-            if "lang" in inspect.signature(build_report).parameters:
-                build_kwargs["lang"] = lang
-            pdf = build_report(record["cfg"], all_results, **build_kwargs)
+        # Cache hit, shared in-flight build, or one serialized build —
+        # see _get_or_build_pdf (PDF SPEED B de-dupe + pre-build warm).
+        pdf = _get_or_build_pdf(cache_key, record)
     except Exception as exc:
         logger.exception("PDF report build failed for job %s", job_id)
         raise HTTPException(
             status_code=503,
             detail="The report could not be built. Please try again.",
         ) from exc
-    with LOCK:
-        PDF_CACHE[cache_key] = pdf
-        # Bound the cache like the job store; evict oldest first.
-        while len(PDF_CACHE) > MAX_STORED_JOBS:
-            PDF_CACHE.pop(next(iter(PDF_CACHE)))
     return Response(pdf, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{filename}"'
     })
@@ -804,6 +875,22 @@ def reset_simulation(sim_id: str):
 api_router.include_router(jobs_router)
 api_router.include_router(simulations_router)
 app.include_router(api_router)
+
+
+@app.on_event("startup")
+def _warm_pdf_caches() -> None:
+    """PDF SPEED: pre-render equations + cover in a background daemon
+    thread so the first PDF after a Render spin-down is fast. Non-blocking,
+    repeated calls safe, and startup must never fail because of it."""
+    def _warm() -> None:
+        try:
+            from report.pdf_report import warm_caches
+
+            warm_caches()
+        except Exception:
+            logger.exception("PDF cache warm-up failed")
+
+    threading.Thread(target=_warm, name="nic-pdf-warm", daemon=True).start()
 
 
 # P2-33: unknown non-API paths serve the SPA instead of a bare JSON 404, so

@@ -32,7 +32,8 @@ import numpy as np
 from core.benchmarks import BENCHMARKS
 from core.experiment import curve_matrix, log_floor
 from core.stats import determine_winners, summary_table
-from report.pdf_report import MPL, SUP, cover_art, fmt
+from report import _figcache
+from report.pdf_report import MPL, SUP, cover_art, equation_png, fig_png_bytes, fmt
 
 NAVY, SLATE, LIGHT, RULE = "#0f172a", "#475569", "#f1f5f9", "#cbd5e1"
 SSA_HEX, HHO_HEX = MPL["SSA"], MPL["HHO"]
@@ -40,7 +41,6 @@ TINT = {"SSA": ("#cffafe", "#0e7490"), "HHO": ("#ffedd5", "#c2410c"),
         None: ("#e2e8f0", "#334155")}
 _FONT_DIRS = [os.environ.get("NIC_FONT_DIR", ""), "/usr/share/fonts/truetype/noto",
               os.path.join(os.path.dirname(__file__), "..", "fonts")]
-_EQ_PNG = {}
 
 # ---------------------------------------------------------------------------
 # STUB English catalogue (Wave 1 replaces this with pdf.* keys in
@@ -645,21 +645,16 @@ def _fig_sens(sens_df, t):
 
 
 def _png_b64(fig):
-    buf = io.BytesIO()
-    fig.savefig(buf, dpi=220, bbox_inches="tight", pad_inches=0.04, transparent=True, format="png")
-    plt.close(fig)
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    """fig is a Matplotlib figure, or cached PNG bytes (see _figcache).
+    Opaque white at FIG_DPI, matching the English path."""
+    png = fig if isinstance(fig, (bytes, bytearray)) else fig_png_bytes(fig)
+    return "data:image/png;base64," + base64.b64encode(png).decode()
 
 
 def _eq_b64(tex, size=13):
-    if (tex, size) not in _EQ_PNG:
-        fig = plt.figure(figsize=(0.01, 0.01))
-        fig.text(0, 0, f"${tex}$", fontsize=size, color="#0f172a")
-        buf = io.BytesIO()
-        fig.savefig(buf, dpi=220, bbox_inches="tight", pad_inches=0.04, transparent=True, format="png")
-        plt.close(fig)
-        _EQ_PNG[(tex, size)] = buf.getvalue()
-    return "data:image/png;base64," + base64.b64encode(_EQ_PNG[(tex, size)]).decode()
+    # Shared process-wide cache with the English path: first language to
+    # build pays the mathtext render, the others reuse it.
+    return "data:image/png;base64," + base64.b64encode(equation_png(tex, size)).decode()
 
 
 # ---------------------------------------------------------------- HTML builder
@@ -919,7 +914,7 @@ def _build_html(tmp, cfg, results, author, institution, lang, t, scal_df, sens_d
               t("pdf.cover.factFeBudget" if cfg.budget_mode == "fe" else "pdf.cover.factIterations"))]
     try:
         with open(cover_art(tmp, cfg), "rb") as f:
-            art = "data:image/png;base64," + base64.b64encode(f.read()).decode()
+            art = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
         art_html = f'<img class="art" src="{art}"/>'
         art_cap = f'<div class="art-caption">{_rich(t("pdf.cover.artCaption"))}</div>'
     except Exception:
@@ -1143,15 +1138,27 @@ def _build_html(tmp, cfg, results, author, institution, lang, t, scal_df, sens_d
 
     # ---- 13 graphs
     B.h1(t("pdf.graphs.title")); B.p(t("pdf.graphs.intro"))
+    fp = _figcache.fingerprint(cfg, results)
     for k, (df, curves) in results.items():
-        B.figure(_fig_convergence_box(df, curves, len(df) // 2, t),
+        B.figure(_figcache.cached_png(
+                     (fp, lang, f"conv-{k}"),
+                     lambda df=df, curves=curves: fig_png_bytes(
+                         _fig_convergence_box(df, curves, len(df) // 2, t))),
                  t("pdf.graphs.caption", {"name": BENCHMARKS[k].name, "dim": cfg.dim}))
     if len(results) > 1:
-        B.figure(_fig_cross(summaries, t), t("pdf.graphs.crossCaption"))
+        B.figure(_figcache.cached_png((fp, lang, "cross"),
+                                       lambda: fig_png_bytes(_fig_cross(summaries, t))),
+                 t("pdf.graphs.crossCaption"))
     if scal_df is not None and len(scal_df):
-        B.figure(_fig_scal(scal_df, t), t("pdf.graphs.scalCaption"))
+        B.figure(_figcache.cached_png(
+                     (_figcache.frame_fingerprint(scal_df), lang, "scal"),
+                     lambda: fig_png_bytes(_fig_scal(scal_df, t))),
+                 t("pdf.graphs.scalCaption"))
     if sens_df is not None and len(sens_df):
-        B.figure(_fig_sens(sens_df, t), t("pdf.graphs.sensCaption"))
+        B.figure(_figcache.cached_png(
+                     (_figcache.frame_fingerprint(sens_df), lang, "sens"),
+                     lambda: fig_png_bytes(_fig_sens(sens_df, t))),
+                 t("pdf.graphs.sensCaption"))
 
     # ---- 14 statistics
     B.h1(t("pdf.stats.title")); B.p(t("pdf.stats.intro"))

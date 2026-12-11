@@ -30,8 +30,9 @@ from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, Ke
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from core.benchmarks import BENCHMARKS
-from core.experiment import curve_matrix, log_floor, make_algorithm
+from core.experiment import ExperimentConfig, curve_matrix, log_floor, make_algorithm
 from core.stats import determine_winners, summary_table
+from report import _figcache
 from viz.plots import landscape_grid
 
 # ---------------------------------------------------------------- i18n
@@ -96,6 +97,10 @@ PAGE_W, PAGE_H = A4
 MARGIN = 2.1 * cm
 TEXT_W = PAGE_W - 2 * MARGIN
 _EQ_PNG, _COVER_PNG = {}, {}       # rendered once per process, reused by every build
+# Figures are drawn 8.6 in wide and printed at TEXT_W (6.6 in), so 165 dpi
+# still lands at ~195 dpi on paper — print-sharp, ~55 % fewer pixels than
+# the old 220 dpi to render, encode and embed on a 0.1-CPU host.
+FIG_DPI = 150
 
 
 def _register_fonts():
@@ -187,15 +192,23 @@ class Builder:
         self.add(CondPageBreak(need), Paragraph(text, S["h2"]))
 
     def _png(self, fig, name):
+        # Opaque white (the page colour): transparent PNGs force ReportLab
+        # down its slow alpha-mask embedding path for zero visual gain.
         path = os.path.join(self.tmp, f"{name}.png")
-        fig.savefig(path, dpi=220, bbox_inches="tight", pad_inches=0.04, transparent=True)
-        w, h = fig.get_size_inches()
+        fig.savefig(path, dpi=FIG_DPI, bbox_inches="tight", pad_inches=0.04,
+                    facecolor="white")
         plt.close(fig)
         return path
 
     def figure(self, fig, caption, width=TEXT_W):
+        """fig is a Matplotlib figure, or cached PNG bytes (see _figcache)."""
         self.fig += 1
-        path = self._png(fig, f"fig{self.fig}")
+        if isinstance(fig, (bytes, bytearray)):
+            path = os.path.join(self.tmp, f"fig{self.fig}.png")
+            with open(path, "wb") as f:
+                f.write(fig)
+        else:
+            path = self._png(fig, f"fig{self.fig}")
         from PIL import Image as PILImage
         with PILImage.open(path) as im:
             pw, ph = im.size
@@ -205,13 +218,8 @@ class Builder:
     def eq_image(self, tex, size=13):
         self.img += 1
         path = os.path.join(self.tmp, f"eq{self.img}.png")
-        if (tex, size) not in _EQ_PNG:       # equations never change between builds: render once per process
-            fig = plt.figure(figsize=(0.01, 0.01))
-            fig.text(0, 0, f"${tex}$", fontsize=size, color="#0f172a")
-            with open(self._png(fig, "eq_render"), "rb") as f:
-                _EQ_PNG[(tex, size)] = f.read()
         with open(path, "wb") as f:
-            f.write(_EQ_PNG[(tex, size)])
+            f.write(equation_png(tex, size))
         from PIL import Image as PILImage
         with PILImage.open(path) as im:
             pw, ph = im.size
@@ -390,17 +398,73 @@ def make_cover_painter(title, subtitle, author, institution, facts, art_path, t=
 
 
 # ---------------------------------------------------------------- figures
+def fig_png_bytes(fig):
+    """Render a figure to opaque PNG bytes at FIG_DPI (cacheable form)."""
+    buf = io.BytesIO()
+    fig.savefig(buf, dpi=FIG_DPI, bbox_inches="tight", pad_inches=0.04,
+                facecolor="white", format="png")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def equation_png(tex, size=13):
+    """Equation PNG bytes, cached process-wide and SHARED by the English
+    ReportLab path and the Hindi/Kannada HTML path (pdf_html imports this),
+    so whichever language builds first pays the mathtext render once."""
+    if (tex, size) not in _EQ_PNG:
+        fig = plt.figure(figsize=(0.01, 0.01))
+        fig.text(0, 0, f"${tex}$", fontsize=size, color="#0f172a")
+        buf = io.BytesIO()                   # equations stay 220 dpi: they are text
+        fig.savefig(buf, dpi=220, bbox_inches="tight", pad_inches=0.04,
+                    facecolor="white", format="png")
+        plt.close(fig)
+        _EQ_PNG[(tex, size)] = buf.getvalue()
+    return _EQ_PNG[(tex, size)]
+
+
+# Every equation either builder typesets (identical TeX in both paths).
+EQUATION_TEX = [
+    r"\mathbf{x}^{*} = \arg\min_{\mathbf{x}\in\Omega} f(\mathbf{x}),\qquad \Omega = \{\mathbf{x}\in\mathbb{R}^{d} : lb \leq x_j \leq ub\}",
+    r"c_1 = 2\,\exp\!\left[-\left(\frac{4\,l}{L}\right)^{2}\right]",
+    r"x^{1}_{j} = F_j + c_1\left((ub_j - lb_j)\,c_2 + lb_j\right),\qquad c_3 < 0.5",
+    r"x^{1}_{j} = F_j - c_1\left((ub_j - lb_j)\,c_2 + lb_j\right),\qquad c_3 \geq 0.5",
+    r"x^{i}_{j} = \frac{1}{2}\left(x^{i}_{j} + x^{i-1}_{j}\right),\qquad i \geq 2",
+    r"E = 2E_0\left(1 - \frac{t}{T}\right)",
+    r"\mathbf{X}(t+1) = \mathbf{X}_{rand} - r_1\left|\mathbf{X}_{rand} - 2r_2\mathbf{X}\right|,\qquad q \geq 0.5",
+    r"\mathbf{X}(t+1) = (\mathbf{X}_{rabbit} - \mathbf{X}_m) - r_3\left(lb + r_4(ub - lb)\right),\qquad q < 0.5",
+    r"\mathrm{Soft\ besiege}:\quad \mathbf{X}(t+1) = \Delta\mathbf{X} - E\left|J\mathbf{X}_{rabbit} - \mathbf{X}\right|",
+    r"\mathrm{Hard\ besiege}:\quad \mathbf{X}(t+1) = \mathbf{X}_{rabbit} - E\left|\Delta\mathbf{X}\right|",
+    r"\mathrm{Soft\ dive}:\quad \mathbf{Y} = \mathbf{X}_{rabbit} - E\left|J\mathbf{X}_{rabbit} - \mathbf{X}\right|",
+    r"\mathrm{Hard\ dive}:\quad \mathbf{Y} = \mathbf{X}_{rabbit} - E\left|J\mathbf{X}_{rabbit} - \mathbf{X}_m\right|",
+    r"\mathbf{Z} = \mathbf{Y} + \mathbf{S}\times LF(d)",
+    r"LF(x) = 0.01\,\frac{u\,\sigma}{|v|^{1/\beta}},\qquad \sigma = \left(\frac{\Gamma(1+\beta)\,\sin(\pi\beta/2)}{\Gamma\left(\frac{1+\beta}{2}\right)\beta\,2^{(\beta-1)/2}}\right)^{1/\beta}",
+    r"\frac{l}{L},\ \frac{t}{T}\ \longrightarrow\ \frac{\mathrm{FEs\ used}}{\mathrm{FE\ budget}}",
+]
+
+
+def warm_caches(cfg=None):
+    """Pre-render equations + cover art so the first PDF download of a fresh
+    process does not pay for them (~2 s local, ~12 s on 0.1 CPU). Call once
+    at app startup, ideally in a background thread after the server is up.
+    Safe to call repeatedly; already-warm entries are skipped."""
+    cfg = cfg or ExperimentConfig()
+    with plt.rc_context(RC), tempfile.TemporaryDirectory() as tmp:
+        for tex in EQUATION_TEX:
+            equation_png(tex)
+        cover_art(tmp, cfg)
+
+
 def cover_art(tmp, cfg):
     """Rastrigin landscape with the real populations of both algorithms after 15 iterations."""
     b = BENCHMARKS["rastrigin"]
     c2 = cfg.with_(func_key="rastrigin", dim=2, pop_size=30, max_iter=60, lb=None, ub=None, budget_mode="iter")
-    s, h = make_algorithm("SSA", c2, 0), make_algorithm("HHO", c2, 0)
-    for _ in range(15):
-        s.step(); h.step()
     key = repr(c2.as_dict())
     if key not in _COVER_PNG:                # the cover only depends on the config: render it once per process
+        s, h = make_algorithm("SSA", c2, 0), make_algorithm("HHO", c2, 0)
+        for _ in range(15):
+            s.step(); h.step()
         _COVER_PNG[key] = _cover_png(b, s, h)
-    path = os.path.join(tmp, "cover.png")
+    path = os.path.join(tmp, "cover.jpg")
     with open(path, "wb") as f:
         f.write(_COVER_PNG[key])
     return path
@@ -417,7 +481,10 @@ def _cover_png(b, s, h):
     r = fig.get_figheight() / fig.get_figwidth()
     ax.set_xlim(b.lb, b.ub); ax.set_ylim(b.lb * r, b.ub * r)
     buf = io.BytesIO()
-    fig.savefig(buf, dpi=160); plt.close(fig)
+    # JPEG under a 55 % navy overlay: a smooth contour field compresses to a
+    # fraction of the PNG and embeds in the PDF without re-encoding.
+    fig.savefig(buf, dpi=130, format="jpg", pil_kwargs={"quality": 80})
+    plt.close(fig)
     return buf.getvalue()
 
 
@@ -821,15 +888,27 @@ return F
     # ---- 13 graphs
     B.h1(t("pdf.graphs.heading"))
     B.p(t("pdf.graphs.intro"))
+    fp = _figcache.fingerprint(cfg, results)
     for k, (df, curves) in results.items():
-        B.figure(fig_convergence_box(df, curves, len(df) // 2, t),
+        B.figure(_figcache.cached_png(
+                     (fp, lang, f"conv-{k}"),
+                     lambda df=df, curves=curves: fig_png_bytes(
+                         fig_convergence_box(df, curves, len(df) // 2, t))),
                  t("pdf.graphs.caption", benchmark=BENCHMARKS[k].name, dim=cfg.dim))
     if len(results) > 1:
-        B.figure(fig_cross(summaries, t), t("pdf.graphs.crossCaption"))
+        B.figure(_figcache.cached_png((fp, lang, "cross"),
+                                       lambda: fig_png_bytes(fig_cross(summaries, t))),
+                 t("pdf.graphs.crossCaption"))
     if scal_df is not None and len(scal_df):
-        B.figure(fig_scal(scal_df, t), t("pdf.graphs.scalCaption"))
+        B.figure(_figcache.cached_png(
+                     (_figcache.frame_fingerprint(scal_df), lang, "scal"),
+                     lambda: fig_png_bytes(fig_scal(scal_df, t))),
+                 t("pdf.graphs.scalCaption"))
     if sens_df is not None and len(sens_df):
-        B.figure(fig_sens(sens_df, t), t("pdf.graphs.sensCaption"))
+        B.figure(_figcache.cached_png(
+                     (_figcache.frame_fingerprint(sens_df), lang, "sens"),
+                     lambda: fig_png_bytes(fig_sens(sens_df, t))),
+                 t("pdf.graphs.sensCaption"))
 
     # ---- 14 statistics
     B.h1(t("pdf.stats.heading"))

@@ -363,6 +363,9 @@
     if (select) select.value = code;
     applyStaticLanguage();
     refreshDynamicStrings();
+    /* PDF SPEED B: switching language on Reports warms that language's
+       PDF too, so the download after a switch is not a cold build. */
+    if (state.view === "reports") warmReportPdf();
   }
   function setLanguage(code, options) {
     var epoch = ++languageEpoch;
@@ -666,6 +669,9 @@
       ensureSim3D(false);
     }
     if (name === "insights" && state.result) renderChart(state.result.curves);
+    /* PDF SPEED B: opening Reports silently warms the server PDF cache
+       for the current lang/author/institution, so Download hits cache. */
+    if (name === "reports") warmReportPdf();
     if ((!options || options.focus !== false) && previousView !== view) $("#main").focus({ preventScroll: true });
     if (name === "simulation" && state.snapshot) {
       if (state.snapshot.benchmark !== $("#sim-benchmark").value) startSimulation();
@@ -764,6 +770,14 @@
     });
     $("#sim-algorithm").addEventListener("change", function () { if (state.snapshot) startSimulation(); });
     $("#report-download").addEventListener("click", downloadReport);
+    /* PDF SPEED B: author/institution edits change the cache key; warm
+       the new variant on blur/change so Download stays a cache hit. */
+    ["#report-author", "#report-institution"].forEach(function (selector) {
+      var field = $(selector);
+      if (!field) return;
+      field.addEventListener("blur", warmReportPdf);
+      field.addEventListener("change", warmReportPdf);
+    });
     $("#report-csv").addEventListener("click", downloadCsv);
     $("#insight-csv").addEventListener("click", downloadCsv);
     window.addEventListener("popstate", function () { syncRoute(false); });
@@ -1527,7 +1541,11 @@
       [25,50,75].forEach(function(m){if(percent>=m&&!announcedMilestones[m]){announcedMilestones[m]=true;announce(t("experiment.studyPercent",{percent:m}));}});
       setStudyStatus(job.state==="complete"?"experiment.studyComplete":"experiment.runningState",
         { state: t("job.state" + job.state.charAt(0).toUpperCase() + job.state.slice(1)) });
-      if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);settled=true;}
+      if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);settled=true;
+        /* PDF SPEED B: warm the exact current lang/author/institution PDF
+           now, while the user reads Results — Download becomes a cache hit.
+           Server de-dupes; its English pre-build yields to this build. */
+        warmReportPdf();}
       else if(job.state==="error"){var failure=new Error(serverText(job.message)||t("experiment.experimentFailed"));failure.jobTerminal=true;throw failure;}
       else await new Promise(function(resolve){setTimeout(resolve,450);});
     }
@@ -2089,6 +2107,28 @@
     if(!state.jobId){notify(t("reports.runBeforeCsv"),true);return;}
     downloadFile("/api/v1/jobs/"+state.jobId+"/results.csv","ssa_vs_hho_results.csv",60000,$("#report-csv"));
   }
+  /* PDF SPEED B: silent cache warm. Fires the same report.pdf GET the
+     Download button uses (server builds + caches, or de-dupes onto the
+     in-flight build), discards the bytes, and never toasts. Keys already
+     warmed/in-flight this session are skipped; a failed warm clears its
+     key so a later Reports visit can retry. */
+  var reportWarmKeys = {};
+  function warmReportPdf() {
+    if (!state.jobId || !state.result || typeof request !== "function") return;
+    var authorField = $("#report-author");
+    var institutionField = $("#report-institution");
+    var params = new URLSearchParams({
+      author: authorField ? authorField.value : "",
+      institution: institutionField ? institutionField.value : "",
+      lang: state.lang
+    });
+    var url = "/api/v1/jobs/" + state.jobId + "/report.pdf?" + params.toString();
+    if (reportWarmKeys[url]) return;
+    reportWarmKeys[url] = true;
+    request(url, { timeoutMs: 180000 })
+      .then(function (response) { return response.blob(); })
+      .catch(function () { delete reportWarmKeys[url]; });
+  }
   function downloadReport() {
     if(!state.jobId){notify(t("reports.runBeforeReport"),true);return;}
     var params=new URLSearchParams({author:$("#report-author").value,institution:$("#report-institution").value,lang:state.lang});
@@ -2120,7 +2160,7 @@
   function restoreCompletedJob(jobId,epoch,attempt) {
     request("/api/v1/jobs/"+jobId).then(function(job){
       if(epoch!==state.jobEpoch||localStorage.getItem("nic-lab-job")!==jobId)return;
-      if(job.state==="complete"){state.jobId=jobId;renderResult(job.result);}
+      if(job.state==="complete"){state.jobId=jobId;renderResult(job.result);warmReportPdf();}
       else if(job.state==="error"){localStorage.removeItem("nic-lab-job");notify(serverText(job.message)||t("experiment.savedNotComplete"),true);}
     }).catch(function(err){
       if(epoch!==state.jobEpoch||localStorage.getItem("nic-lab-job")!==jobId)return;
@@ -2140,7 +2180,7 @@
         restoreLastJob();
         return;
       }
-      if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);}
+      if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);warmReportPdf();}
       else if(job.state==="running"||job.state==="queued"){
         if(localStorage.getItem("nic-lab-active-job")!==jobId){localStorage.removeItem("nic-lab-job");localStorage.setItem("nic-lab-active-job",jobId);}
         state.activeJobId=jobId;setStudyStatus("experiment.inProgress");$("#run-progress").hidden=false;
