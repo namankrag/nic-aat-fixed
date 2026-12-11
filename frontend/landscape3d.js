@@ -55,6 +55,9 @@
 
   /* Same lime -> purple -> navy LUT as terrainBackground() in app.js. */
   var surfaceLut = (function () {
+  function i18nText(key, fallback) {
+    return window.NicI18n ? window.NicI18n.t(key) : fallback;
+  }
     var colors = new Uint8Array(256 * 3), lime = [201, 244, 90], purple = [182, 122, 232], navy = [25, 29, 53];
     for (var i = 0; i < 256; i++) {
       var t = i / 255, left = t < 0.52 ? lime : purple, right = t < 0.52 ? purple : navy;
@@ -182,7 +185,7 @@
       }
       var note = document.createElement("div");
       note.setAttribute("role", "status");
-      note.textContent = "3D view lost — restoring…";
+      note.textContent = i18nText("common.viewLostRestoring", "3D view lost — restoring…");
       note.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:999px;background:rgba(10,12,28,0.88);color:#f2f4ff;font:600 13px/1.4 system-ui,sans-serif;pointer-events:none;white-space:nowrap;z-index:5";
       note.hidden = true;
       container.appendChild(note);
@@ -245,7 +248,7 @@
         /* No fresh context available: keep the note up, now telling the
            user the manual recovery — leaving and re-entering the page
            recreates the handles. */
-        if (lossNote) lossNote.textContent = "3D view lost — leave this page and come back to restore it.";
+        if (lossNote) lossNote.textContent = i18nText("benchmarks.viewLostLeave", "3D view lost — leave this page and come back to restore it.");
         return;
       }
       setupRendererDom();
@@ -255,7 +258,7 @@
       if (savedTarget) controls.target.copy(savedTarget);
       contextLost = false;
       renderEpoch++; /* Fix P1-D: fresh canvas is blank; force render */
-      if (lossNote) { lossNote.hidden = true; lossNote.textContent = "3D view lost — restoring…"; }
+      if (lossNote) { lossNote.hidden = true; lossNote.textContent = i18nText("common.viewLostRestoring", "3D view lost — restoring…"); }
       width = 0; height = 0; /* force resize() to size the new renderer */
       resize();
       render();

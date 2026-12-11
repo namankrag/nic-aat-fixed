@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchesInFlight: 0, batchPromises: [], batchToken: 0, batchRttMs: null, pausing: false, simulationEpoch: 0, transition: null, simTrails: [], clockIter: 0, clockTime: 0, clockDur: 36, playPos: 0, lastDrawnPos: null, sim3dInteractUntil: 0 };
+  var state = { meta: null, config: null, jobId: null, activeJobId: null, jobEpoch: 0, jobRequestBusy: false, jobRestoreBusy: false, result: null, simulationId: null, snapshot: null, playTimer: null, simulationBusy: false, playing: false, pendingFrames: [], batchesInFlight: 0, batchPromises: [], batchToken: 0, batchRttMs: null, pausing: false, simulationEpoch: 0, transition: null, simTrails: [], clockIter: 0, clockTime: 0, clockDur: 36, playPos: 0, lastDrawnPos: null, sim3dInteractUntil: 0, lang: "en", pack: null, studyStatusKey: null, studyStatusParams: null };
   var PENDING_SUBMISSION_STORAGE_KEY = "nic-lab-pending-submit";
   /* 3D Phase 1b: 2D/3D toggle for the benchmark landscapes (2D default).
      The choice is persisted under its own localStorage key — never inside
@@ -69,7 +69,7 @@
     var globalName = kind === "landscape" ? "Landscape3D" : "Sim3D";
     if (window[globalName]) return Promise.resolve();
     if (!threeStackPromises[kind]) {
-      var src = kind === "landscape" ? "/landscape3d.js?v=3.3" : "/sim3d.js?v=3.3";
+      var src = kind === "landscape" ? "/landscape3d.js?v=3.4" : "/sim3d.js?v=3.4";
       threeStackPromises[kind] = ensureThreeBase()
         .then(function () { return loadScriptOnce(src); })
         .then(function () {
@@ -104,7 +104,7 @@
       landscape3dLoading = false;
       landscape3dLoadFailed = true;
       applyLandscapeModeUI();
-      notify("3D could not be loaded — check your connection and tap 3D to retry.", true);
+      notify(t("common.load3dFailedRetry"), true);
       return false;
     });
   }
@@ -129,7 +129,7 @@
       sim3dLoading = false;
       sim3dLoadFailed = true;
       applySimModeUI();
-      notify("3D could not be loaded — check your connection and tap 3D to retry.", true);
+      notify(t("common.load3dFailedRetry"), true);
       return false;
     });
   }
@@ -138,12 +138,13 @@
   var $$ = function (selector, root) { return Array.from((root || document).querySelectorAll(selector)); };
   var ROUTES = { overview: "/overview", workbench: "/experiment", simulation: "/simulation", benchmarks: "/benchmarks", insights: "/results", methods: "/methods", reports: "/reports" };
   var VIEW_BY_ROUTE = Object.keys(ROUTES).reduce(function (map, view) { map[ROUTES[view]] = view; return map; }, {});
-  var number = new Intl.NumberFormat("en-US");
+  var numberLocale = "en-US";
+  var number = new Intl.NumberFormat(numberLocale);
   var fmt = function (value, digits) {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
     var n = Number(value);
     if (n !== 0 && Math.abs(n) < 0.001) return n.toExponential(digits || 3);
-    return new Intl.NumberFormat("en-US", { maximumSignificantDigits: digits || 4 }).format(n);
+    return new Intl.NumberFormat(numberLocale, { maximumSignificantDigits: digits || 4 }).format(n);
   };
   var escapeHtml = function (value) {
     return String(value).replace(/[&<>"']/g, function (ch) {
@@ -174,19 +175,253 @@
     node.textContent = "";
     window.setTimeout(function () { node.textContent = message; }, 30);
   };
+  /* I18N I1: static language packs (English default, Hindi, Kannada).
+     English strings for JS-rendered text are embedded below (I18N_EN,
+     generated from frontend/i18n/en.json) so English needs no fetch and
+     is byte-for-byte the previous UI. A non-English pack is lazy-fetched
+     from /i18n/<code>.json?v=I18N_VERSION only when chosen; if it cannot
+     load (pack not shipped yet, offline) the UI stays in English and the
+     switcher reverts. The choice persists under its own localStorage
+     key, never inside the study config. Static HTML carries data-i18n
+     attributes with English in the markup as first-paint fallback;
+     applyStaticLanguage swaps text/attributes and restores the stored
+     English originals for keys a pack does not cover. */
+  var LANG_KEY = "nic-lab-lang";
+  var I18N_VERSION = "2";
+  /* Packs shipped so far: English (inline catalogue), Hindi and Kannada
+     (frontend/i18n/hi.json, kn.json, translated via Sarvam). Bump
+     I18N_VERSION whenever a pack changes so immutable cache serves fresh. */
+  var I18N_PACKS_AVAILABLE = { en: true, hi: true, kn: true };
+  var I18N_LOCALES = { en: "en-US", hi: "hi-IN", kn: "kn-IN" };
+  var I18N_EN = {"bench.ackley.description": "An almost flat outer region covered in small ripples, with a deep funnel in the centre. It tests whether an algorithm can escape the flat, noisy plateau and then exploit the narrow central funnel.", "bench.ackley.modality": "Multimodal, non-separable", "bench.ackley.modalityShort": "Multimodal", "bench.rastrigin.description": "A sphere with a cosine 'egg-box' added on top, creating a regular grid of roughly 10ᵈ local minima. It tests exploration: an algorithm that contracts too early gets stuck in a local pit.", "bench.rastrigin.modality": "Highly multimodal, separable", "bench.rastrigin.modalityShort": "Highly multimodal", "bench.rosenbrock.description": "The 'banana valley'. Finding the long curved valley is easy, but following it to the minimum at (1, …, 1) is hard because the valley floor is almost flat and the variables are strongly coupled (non-separable).", "bench.rosenbrock.modality": "Unimodal (d ≤ 3), non-separable, narrow curved valley", "bench.rosenbrock.modalityShort": "Unimodal (d ≤ 3)", "bench.sphere.description": "A smooth, convex, bowl-shaped function with a single minimum. It tests pure exploitation / convergence speed: there are no traps, so the faster an algorithm contracts around the best solution the better.", "bench.sphere.modality": "Unimodal, separable, convex", "bench.sphere.modalityShort": "Unimodal", "benchmarks.announce2dOn": "2D landscape view on.", "benchmarks.announce3dOn": "3D landscape view on.", "benchmarks.loadFailedNote": "3D could not be loaded — check your connection and tap 3D to retry. Landscapes stay in 2D.", "benchmarks.needWebglNote": "3D surfaces need WebGL — this browser can’t provide it, so landscapes stay in 2D.", "benchmarks.needWebglTitle": "3D needs WebGL, which this browser can't provide", "benchmarks.notifyNeedWebgl": "3D surfaces need WebGL — this browser can't provide them.", "benchmarks.sectionNote2d": "Illustrative 2D slices · measured runs use all dimensions", "benchmarks.sectionNote3d": "Interactive 3D surfaces · drag the large landscape to rotate · measured runs use all dimensions", "benchmarks.selectToInspect": "Select to inspect →", "benchmarks.viewLostLeave": "3D view lost — leave this page and come back to restore it.", "chrome.language": "Language", "chrome.languageUnavailable": "{language} is not available yet.", "chrome.studyReady": "Ready to run", "chrome.studyReadyRail": "Ready", "common.fatalStart": "Start the local server with", "common.fatalTitle": "NIC Lab could not connect.", "common.load3dFailedRetry": "3D could not be loaded — check your connection and tap 3D to retry.", "common.pairedRuns": "{runs} paired runs", "common.viewLostRestoring": "3D view lost — restoring…", "err.boundsFinite": "Search boundaries must be finite numbers.", "err.boundsInvalid": "The resolved search boundaries are invalid for this benchmark.", "err.boundsTooLarge": "Search bounds are too large for stable benchmark calculations.", "err.budgetMode": "Budget mode must be 'fe' or 'iter'.", "err.chooseAlgorithm": "Choose SSA or HHO for the live simulation.", "err.chooseBenchmark": "Choose one of the four supported benchmark functions.", "err.configObject": "Experiment config must be an object.", "err.dimensionsRange": "Dimensions must be between 2 and 100.", "err.experimentNotFound": "Experiment not found.", "err.hhoBetaRange": "HHO levy_beta must be at least 0.1 and less than two.", "err.hhoDecayInvalid": "Invalid HHO energy decay.", "err.hhoDivesBool": "HHO rapid_dives must be true or false.", "err.hhoEnergyPositive": "HHO e1_max must be greater than zero.", "err.historyFull": "The local experiment history is full. Try again later.", "err.idempotencyLength": "Idempotency-Key must contain 1 to 128 characters.", "err.idempotencyReused": "This Idempotency-Key was already used for a different experiment.", "err.iterationsRange": "Iterations must be between 5 and 2,000.", "err.labelDimensions": "Dimensions", "err.labelFinite": "{label} must be a finite number.", "err.labelHhoE1Max": "HHO e1_max", "err.labelHhoLevyBeta": "HHO levy_beta", "err.labelIterations": "Iterations", "err.labelLowerBound": "Lower bound", "err.labelNotBoolean": "{label} must be a number, not a boolean.", "err.labelPopulationSize": "Population size", "err.labelRuns": "Runs", "err.labelSeed": "Seed", "err.labelSimRunIndex": "Simulation run index", "err.labelSsaC1a": "SSA c1_a", "err.labelSsaC1b": "SSA c1_b", "err.labelSuccessTolerance": "Success tolerance", "err.labelUpperBound": "Upper bound", "err.labelWhole": "{label} must be a whole number.", "err.lowerSmaller": "The lower bound must be smaller than the upper bound.", "err.notFound": "Not Found", "err.optimizerSettingsObjects": "Optimizer settings must be objects.", "err.populationRange": "Population size must be between 4 and 300.", "err.reportBuildFailed": "The report could not be built. Please try again.", "err.requestFailed": "Request failed.", "err.requestFailedStatus": "Request failed ({status}).", "err.resultsNotReady": "Results are not ready yet.", "err.runBeforeReport": "Run the experiment before generating a report.", "err.runsRange": "Runs must be between 1 and 100.", "err.seedRange": "Seed must be between 0 and 4,294,967,295.", "err.simConfigObject": "Simulation config must be an object.", "err.simRunIndex": "Simulation run index must select a configured run and fit the seed range.", "err.simSlotsBusy": "All local simulation slots are busy. Try again shortly.", "err.simulationNotFound": "Simulation not found.", "err.ssaC1Negative": "SSA c1_a and c1_b cannot be negative.", "err.ssaFoodInvalid": "Invalid SSA food initialization.", "err.ssaLeaders": "SSA leaders must use the default half-population or one leader.", "err.successTolNegative": "Success tolerance cannot be negative.", "err.twoRunning": "Two experiments are already running. Try again when one finishes.", "err.webInterfaceMissing": "The web interface is missing.", "err.workerUnavailable": "The experiment worker is temporarily unavailable. Please retry.", "experiment.alreadyRunning": "An experiment is already running. Wait for it to finish before starting another.", "experiment.announceStarted": "Paired study started: {benchmark}, {runs} paired runs.", "experiment.anotherTab": "Another browser tab is already submitting or running an experiment.", "experiment.benchmarkHint": "{modality} · search bounds [{lb}, {ub}]", "experiment.budgetEvaluations": "{count} evaluations", "experiment.budgetExplainerFe": "Both algorithms use exactly this many evaluations per run; actual counts are in the run table.", "experiment.budgetExplainerIter": "The algorithms may use different evaluation counts; actual counts are in the run table.", "experiment.budgetIterations": "{count} iterations", "experiment.budgetSummary": "Budget: {budget} per optimizer per run", "experiment.customBoundariesActive": "Custom boundaries active", "experiment.earlierRecovered": "The earlier experiment was recovered. Click Run paired study again to start your edited settings.", "experiment.estimatedWork": " Estimated work (nominal): {total} candidate evaluations.", "experiment.experimentFailed": "Experiment failed.", "experiment.fieldEmpty": "{label} is empty — enter a number before running the study.", "experiment.fieldEmptyDefault": "{label} is empty — enter a number or restore the default {default} before running the study.", "experiment.inProgress": "Experiment in progress", "experiment.labelDimensions": "Dimensions", "experiment.labelHhoBeta": "HHO Lévy flight β", "experiment.labelHhoEnergy": "HHO escape energy amplitude", "experiment.labelIterations": "Iterations", "experiment.labelPopulationSize": "Population size", "experiment.labelRuns": "Runs", "experiment.labelSeed": "Random seed", "experiment.labelSsaC1Amplitude": "SSA c₁ amplitude", "experiment.labelSsaC1Decay": "SSA c₁ decay", "experiment.lowerBoundaryEmpty": "Lower boundary is empty — enter a number before running the study.", "experiment.lowerBoundaryError": "Lower boundary must be smaller than upper boundary.", "experiment.reconnecting": "Reconnecting to local experiment", "experiment.reconnectingSaved": "Reconnecting to saved experiment", "experiment.recoveringEarlier": "Recovering an earlier submission before running the edited settings.", "experiment.runPairedStudy": "Run paired study", "experiment.runningPairedStudy": "Running paired study", "experiment.runningState": "Running · {state}", "experiment.savedCompleteNotify": "The saved local experiment is complete. Overall outcome: {overall}.", "experiment.savedNotComplete": "The saved experiment did not complete.", "experiment.studyComplete": "Study complete", "experiment.studyCompleteNotify": "Paired study complete. Overall outcome: {overall}. Your measured results are ready.", "experiment.studyPercent": "Study {percent}% complete.", "experiment.upperBoundaryEmpty": "Upper boundary is empty — enter a number before running the study.", "experiment.usingBenchmarkDefaults": "Using benchmark defaults", "job.complete": "Paired study complete", "job.preparing": "Preparing paired populations", "job.queued": "Queued", "job.runProgress": "{benchmark}: {algo} run {run}/{runs}", "job.stateComplete": "complete", "job.stateError": "error", "job.stateQueued": "queued", "job.stateRunning": "running", "job.working": "Working", "nav.closeNavigation": "Close navigation", "nav.collapseNavigation": "Collapse navigation", "nav.expandNavigation": "Expand navigation", "nav.openNavigation": "Open navigation", "overview.benchmarkLabel": "Benchmark", "overview.latestStudyComplete": "Latest study complete", "overview.noRunsYet": "No runs yet", "overview.overallOutcome": "Overall outcome", "overview.pairedRunsLabel": "Paired runs", "overview.studyCompleteBenchmark": "Study complete · {benchmark}", "reports.buildingReport": "Building the report from measured results.", "reports.helpCurrent": "Current report includes {benchmark} results.", "reports.helpDefault": "Complete at least one study to enable the report.", "reports.runBeforeCsv": "Run an experiment before exporting run data.", "reports.runBeforeReport": "Run an experiment before building a report.", "results.allRunsIdentical": "0 (all runs identical)", "results.chartAria": "Median best-so-far fitness across function evaluations", "results.chartAxis": "FUNCTION EVALUATIONS", "results.chartBudgetFe": "{budget} FE budget", "results.chartEmpty": "Run a study to see convergence.", "results.contextCopyFe": "{runs} paired runs · {pop} agents · seed {seed} · FE budget {budget} (equal for both algorithms; actual counts in the table)", "results.contextCopyIter": "{runs} paired runs · {pop} agents · seed {seed} · equal iterations", "results.contextTitle": "{benchmark} · {dim} dimensions", "results.equalIterations": "Equal iterations", "results.errorTol": "Error ≤ {tol}", "results.hasLowerMean": "{winner} has lower mean final fitness", "results.hasLowerMeanNotSig": "{winner} has lower mean final fitness — not statistically significant", "results.kpiBestSuccessRate": "BEST SUCCESS RATE", "results.kpiLowerMeanFitness": "LOWER MEAN FITNESS", "results.kpiOverallScore": "OVERALL SCORE", "results.kpiPairedRuns": "PAIRED RUNS", "results.overallNoteNoWinner": "No overall winner — fitness difference not significant", "results.overallNoteTooFew": "Too few runs for a verdict", "results.overallScoreNote": "Score {ssa} : {hho} — fitness ×2, speed / consistency / time ×1", "results.overallVerdict": "OVERALL VERDICT", "results.previewDepth": "Preview depth — use 30 for a stable comparison", "results.recommendedDepth": "Recommended statistical depth", "results.similarMeans": "Similar measured means", "results.statusAwaiting": "AWAITING RESULTS", "results.statusReady": "RESULTS READY", "results.tooFewWilcoxon": "Too few runs for a Wilcoxon test", "results.verdictFaster99": "Faster to 99% improvement (median FEs — SSA {ssa}, HHO {hho})", "results.verdictLessTime": "Less execution time", "results.verdictMoreConsistent": "More consistent", "results.verdictPairedFitness": "Paired final fitness", "results.weightedOutcome": "WEIGHTED OUTCOME", "results.wilcoxonNote": "{interpretation} (α = {alpha}, {pairs} pairs). Each benchmark is tested separately at α = 0.05 with no multiple-comparison correction.", "simulation.announce2dOn": "2D simulation view on.", "simulation.announce3dOn": "3D simulation view on.", "simulation.announceComplete": "Simulation complete: {algorithm} reached the search budget at iteration {iteration}, best fitness {fitness}.", "simulation.announcePaused": "Simulation paused at iteration {iteration}.", "simulation.announcePlaying": "Simulation playing: {algorithm}.", "simulation.announceReset": "Simulation reset.", "simulation.announceResetView": "3D view reset to the default angle.", "simulation.availableDimNote": "3D is available for 2- and 3-dimensional searches — this one runs in {dim} dimensions, so it stays in 2D.", "simulation.availableMoreNote": "3D is available for 2- and 3-dimensional searches — this one runs in more than 3 dimensions, so it stays in 2D.", "simulation.availableTitle": "3D is available for 2- and 3-dimensional searches", "simulation.awaitingPopulation": "Awaiting a population", "simulation.axisColour": "x₁ → · x₂ · x₃ · colour = fitness", "simulation.axisHeight": "x₁ → · x₂ · height = fitness", "simulation.explainDefault": "For dimensions above two, the canvas shows the first two coordinates. Fitness is still evaluated in the full configured dimension.", "simulation.explainDim2": "Agents sit on the landscape surface — height is log-scaled fitness, so you can watch the population climb and descend.", "simulation.explainDim3": "Agents are plotted at (x₁, x₂, x₃); colour encodes fitness (lime = low, navy = high). No surface is drawn — at three dimensions the landscape underneath would still be a 2D slice.", "simulation.initializePopulation": "Initialize population", "simulation.loadFailedNote": "3D could not be loaded — check your connection and tap 3D to retry. The simulation stays in 2D.", "simulation.needWebglNote": "3D needs WebGL — this browser can't provide it, so the simulation stays in 2D.", "simulation.needWebglTitle": "3D needs WebGL, which this browser can't provide", "simulation.note3dDim2": "3D · agents sit on the landscape surface (height = fitness) · drag to rotate · scroll to zoom", "simulation.note3dDim3": "3D · agents at (x₁, x₂, x₃), colour = fitness · drag to rotate · scroll to zoom", "simulation.notifyAvailable": "3D is available for 2- and 3-dimensional searches.", "simulation.notifyNeedWebgl": "3D needs WebGL — this browser can't provide it.", "simulation.overlapping": "{count} AGENTS OVERLAPPING", "simulation.pause": "Pause simulation", "simulation.play": "Play simulation", "simulation.progressPercent": "{percent}% of search budget", "simulation.progressReached": "Search budget reached", "simulation.readyToInitialize": "Ready to initialize", "simulation.restartPopulation": "Restart population", "simulation.studyStatusLive": "Live simulation · {algorithm}", "simulation.titlePattern": "{algorithm} · {benchmark}", "simulation.viewLostSwitch": "3D view lost — switch to 2D and back to restore it.", "simulation.zoom": "ZOOM ×{zoom}", "stats.interpretationIdentical": "Both algorithms produced identical final values in every run, so there is no difference to test.", "stats.interpretationNotSignificant": "p = {p} ≥ α = {alpha}: no statistically significant difference was detected; any gap in the means may be due to chance.", "stats.interpretationSignificant": "p = {p} < α = {alpha}: the difference is statistically significant. {winner} reached lower (better) final fitness in paired runs.", "stats.interpretationTooFew": "Only {n} paired runs: too few for a meaningful Wilcoxon test (use ≥ 6, ideally 30).", "stats.noSignificantDifference": "No significant difference", "stats.notDetermined": "Not determined", "stats.notDeterminedLower": "not determined", "stats.tie": "Tie"};
+  var SERVER_KEYS = {"Search boundaries must be finite numbers.": "err.boundsFinite", "The resolved search boundaries are invalid for this benchmark.": "err.boundsInvalid", "Search bounds are too large for stable benchmark calculations.": "err.boundsTooLarge", "Budget mode must be 'fe' or 'iter'.": "err.budgetMode", "Choose SSA or HHO for the live simulation.": "err.chooseAlgorithm", "Choose one of the four supported benchmark functions.": "err.chooseBenchmark", "Experiment config must be an object.": "err.configObject", "Dimensions must be between 2 and 100.": "err.dimensionsRange", "Experiment not found.": "err.experimentNotFound", "HHO levy_beta must be at least 0.1 and less than two.": "err.hhoBetaRange", "Invalid HHO energy decay.": "err.hhoDecayInvalid", "HHO rapid_dives must be true or false.": "err.hhoDivesBool", "HHO e1_max must be greater than zero.": "err.hhoEnergyPositive", "The local experiment history is full. Try again later.": "err.historyFull", "Idempotency-Key must contain 1 to 128 characters.": "err.idempotencyLength", "This Idempotency-Key was already used for a different experiment.": "err.idempotencyReused", "Iterations must be between 5 and 2,000.": "err.iterationsRange", "The lower bound must be smaller than the upper bound.": "err.lowerSmaller", "Not Found": "err.notFound", "Optimizer settings must be objects.": "err.optimizerSettingsObjects", "Population size must be between 4 and 300.": "err.populationRange", "The report could not be built. Please try again.": "err.reportBuildFailed", "Request failed.": "err.requestFailed", "Results are not ready yet.": "err.resultsNotReady", "Run the experiment before generating a report.": "err.runBeforeReport", "Runs must be between 1 and 100.": "err.runsRange", "Seed must be between 0 and 4,294,967,295.": "err.seedRange", "Simulation config must be an object.": "err.simConfigObject", "Simulation run index must select a configured run and fit the seed range.": "err.simRunIndex", "All local simulation slots are busy. Try again shortly.": "err.simSlotsBusy", "Simulation not found.": "err.simulationNotFound", "SSA c1_a and c1_b cannot be negative.": "err.ssaC1Negative", "Invalid SSA food initialization.": "err.ssaFoodInvalid", "SSA leaders must use the default half-population or one leader.": "err.ssaLeaders", "Success tolerance cannot be negative.": "err.successTolNegative", "Two experiments are already running. Try again when one finishes.": "err.twoRunning", "The web interface is missing.": "err.webInterfaceMissing", "The experiment worker is temporarily unavailable. Please retry.": "err.workerUnavailable", "Queued": "job.queued", "Preparing paired populations": "job.preparing", "Paired study complete": "job.complete", "Both algorithms produced identical final values in every run, so there is no difference to test.": "stats.interpretationIdentical"};
+  var SERVER_LABEL_KEYS = {
+    "Dimensions": "err.labelDimensions", "Population size": "err.labelPopulationSize",
+    "Iterations": "err.labelIterations", "Runs": "err.labelRuns", "Seed": "err.labelSeed",
+    "Lower bound": "err.labelLowerBound", "Upper bound": "err.labelUpperBound",
+    "Success tolerance": "err.labelSuccessTolerance", "SSA c1_a": "err.labelSsaC1a",
+    "SSA c1_b": "err.labelSsaC1b", "HHO e1_max": "err.labelHhoE1Max",
+    "HHO levy_beta": "err.labelHhoLevyBeta", "Simulation run index": "err.labelSimRunIndex"
+  };
+  var languageEpoch = 0;
+  function t(key, params) {
+    var text = (state.pack && state.pack[key]) || I18N_EN[key] || key;
+    if (params) {
+      text = text.replace(/\{(\w+)\}/g, function (match, name) {
+        return params[name] === undefined ? match : String(params[name]);
+      });
+    }
+    return text;
+  }
+  function displayValue(value) {
+    if (value === "Tie") return t("stats.tie");
+    if (value === "Not determined") return t("stats.notDetermined");
+    if (value === "No significant difference") return t("stats.noSignificantDifference");
+    return value;
+  }
+  function benchText(bench, field) {
+    var key = "bench." + bench.key + "." + field;
+    if ((state.pack && state.pack[key]) || I18N_EN[key]) return t(key);
+    if (field === "modalityShort") return bench.modality.split(",")[0];
+    return bench[field];
+  }
+  /* Server strings arrive in English (job messages, validation details,
+     Wilcoxon interpretation). Map the known ones client-side by exact
+     match / pattern with English fallback; unknown text passes through. */
+  function serverText(text) {
+    if (!text || typeof text !== "string") return text;
+    if (SERVER_KEYS[text]) return t(SERVER_KEYS[text]);
+    var m;
+    if ((m = text.match(/^(.+): (SSA|HHO) run (\d+)\/(\d+)$/)))
+      return t("job.runProgress", { benchmark: m[1], algo: m[2], run: m[3], runs: m[4] });
+    if ((m = text.match(/^Only (\d+) paired runs: too few for a meaningful Wilcoxon test \(use ≥ 6, ideally 30\)\.$/)))
+      return t("stats.interpretationTooFew", { n: m[1] });
+    if ((m = text.match(/^p = (\S+) < α = (\S+): the difference is statistically significant\. (SSA|HHO) reached lower \(better\) final fitness in paired runs\.$/)))
+      return t("stats.interpretationSignificant", { p: m[1], alpha: m[2], winner: m[3] });
+    if ((m = text.match(/^p = (\S+) ≥ α = (\S+): no statistically significant difference was detected; any gap in the means may be due to chance\.$/)))
+      return t("stats.interpretationNotSignificant", { p: m[1], alpha: m[2] });
+    if ((m = text.match(/^(.+) must be a number, not a boolean\.$/)))
+      return t("err.labelNotBoolean", { label: SERVER_LABEL_KEYS[m[1]] ? t(SERVER_LABEL_KEYS[m[1]]) : m[1] });
+    if ((m = text.match(/^(.+) must be a finite number\.$/)))
+      return t("err.labelFinite", { label: SERVER_LABEL_KEYS[m[1]] ? t(SERVER_LABEL_KEYS[m[1]]) : m[1] });
+    if ((m = text.match(/^(.+) must be a whole number\.$/)))
+      return t("err.labelWhole", { label: SERVER_LABEL_KEYS[m[1]] ? t(SERVER_LABEL_KEYS[m[1]]) : m[1] });
+    return text;
+  }
+  var i18nOriginals = new WeakMap();
+  function i18nOriginal(el, kind, current) {
+    var rec = i18nOriginals.get(el);
+    if (!rec) { rec = {}; i18nOriginals.set(el, rec); }
+    if (!(kind in rec)) rec[kind] = current;
+    return rec[kind];
+  }
+  function applyStaticLanguage() {
+    $$("[data-i18n]").forEach(function (el) {
+      var original = i18nOriginal(el, "text", el.textContent);
+      var translated = state.pack && state.pack[el.dataset.i18n];
+      el.textContent = translated || original;
+    });
+    [["data-i18n-aria", "aria-label"], ["data-i18n-title", "title"],
+     ["data-i18n-placeholder", "placeholder"], ["data-i18n-content", "content"]
+    ].forEach(function (pair) {
+      $$("[" + pair[0] + "]").forEach(function (el) {
+        var original = i18nOriginal(el, pair[1], el.getAttribute(pair[1]) || "");
+        var translated = state.pack && state.pack[el.getAttribute(pair[0])];
+        el.setAttribute(pair[1], translated || original);
+      });
+    });
+  }
+  /* Re-render every JS-owned string in the new language using the
+     existing renderers, so live state (result, snapshot, job) is kept. */
+  function refreshDynamicStrings() {
+    var activeNav = $(".nav-link.is-active span:not(.nav-icon)");
+    if (activeNav) $("#current-section").textContent = activeNav.textContent;
+    var menu = $("#menu-button");
+    if (menu) menu.setAttribute("aria-label",
+      t(document.body.classList.contains("drawer-open") ? "nav.closeNavigation" : "nav.openNavigation"));
+    var rail = $("#rail-toggle");
+    if (rail) {
+      var expanded = document.body.classList.contains("rail-expanded");
+      rail.setAttribute("aria-label", t(expanded ? "nav.collapseNavigation" : "nav.expandNavigation"));
+      rail.setAttribute("title", t(expanded ? "nav.collapseNavigation" : "nav.expandNavigation"));
+    }
+    if (state.studyStatusKey) setStudyStatus(state.studyStatusKey, state.studyStatusParams);
+    else {
+      $("#sidebar-study-status").textContent = t("chrome.studyReady");
+      var railStatus = $("#rail-study-status");
+      if (railStatus) railStatus.textContent = t("chrome.studyReadyRail");
+    }
+    var boundsNote = $("#bounds-default-note");
+    if (boundsNote) boundsNote.textContent =
+      t($("#custom-bounds").checked ? "experiment.customBoundariesActive" : "experiment.usingBenchmarkDefaults");
+    if (state.meta) {
+      var benchValue = $("#benchmark-select").value;
+      var simValue = $("#sim-benchmark").value;
+      disposeLandscape3D();
+      renderBenchmarks();
+      $("#benchmark-select").value = benchValue;
+      $("#sim-benchmark").value = simValue;
+      var bench = currentBenchmark();
+      if (bench) {
+        $("#benchmark-hint").textContent = t("experiment.benchmarkHint",
+          { modality: benchText(bench, "modality"), lb: bench.lb, ub: bench.ub });
+        renderBenchmarkFeature(bench);
+      }
+      updateBudget();
+    }
+    applyLandscapeModeUI();
+    applySimModeUI();
+    if (state.result) renderResult(state.result);
+    else {
+      $("#insights-status").textContent = t("results.statusAwaiting");
+      var overviewStatus = $("#overview-run-status");
+      if (overviewStatus) overviewStatus.innerHTML = "<i></i> " + escapeHtml(t("overview.noRunsYet"));
+      $("#report-help").textContent = t("reports.helpDefault");
+    }
+    if (!state.activeJobId && !state.jobRequestBusy) {
+      $("#run-stage").textContent = t("job.preparing");
+      $("#run-button").innerHTML = escapeHtml(t("experiment.runPairedStudy")) + " <span>→</span>";
+    }
+    if (state.snapshot) updateSimulation(state.snapshot, false, true);
+    else {
+      $("#simulation-title").textContent = t("simulation.readyToInitialize");
+      $("#sim-progress-label").textContent = t("simulation.awaitingPopulation");
+      $("#sim-start").textContent = t("simulation.initializePopulation");
+    }
+    syncSimulationControls();
+  }
+  function applyLanguage(code, pack) {
+    state.lang = code;
+    state.pack = pack || null;
+    document.documentElement.lang = code;
+    numberLocale = I18N_LOCALES[code] || "en-US";
+    number = new Intl.NumberFormat(numberLocale);
+    var select = $("#language-select");
+    if (select) select.value = code;
+    applyStaticLanguage();
+    refreshDynamicStrings();
+  }
+  function setLanguage(code, options) {
+    var epoch = ++languageEpoch;
+    if (code === "en") {
+      try { localStorage.setItem(LANG_KEY, "en"); } catch (err) { /* private mode */ }
+      applyLanguage("en", null);
+      return Promise.resolve(true);
+    }
+    if (!I18N_PACKS_AVAILABLE[code]) {
+      var unavailableSelect = $("#language-select");
+      if (unavailableSelect) unavailableSelect.value = state.lang;
+      if (!options || !options.initial) {
+        var unavailableNames = { hi: "हिन्दी", kn: "ಕನ್ನಡ" };
+        notify(t("chrome.languageUnavailable",
+          { language: unavailableNames[code] || code }), true);
+      }
+      return Promise.resolve(false);
+    }
+    return fetch("/i18n/" + code + ".json?v=" + I18N_VERSION)
+      .then(function (response) {
+        if (!response.ok) throw new Error("pack unavailable");
+        return response.json();
+      })
+      .then(function (pack) {
+        if (epoch !== languageEpoch) return false;
+        if (!pack || typeof pack !== "object") throw new Error("pack invalid");
+        /* Packs ship flat ("nav.overview": ...); flatten defensively so a
+           section-nested pack still applies instead of silently falling
+           back to English. */
+        var flatPack = {};
+        (function flatten(node, prefix) {
+          Object.keys(node).forEach(function (k) {
+            var key = prefix ? prefix + "." + k : k;
+            if (node[k] && typeof node[k] === "object") flatten(node[k], key);
+            else flatPack[key] = node[k];
+          });
+        })(pack, "");
+        try { localStorage.setItem(LANG_KEY, code); } catch (err) { /* private mode */ }
+        applyLanguage(code, flatPack);
+        return true;
+      })
+      .catch(function () {
+        if (epoch !== languageEpoch) return false;
+        /* Graceful fallback: English stays, switcher reverts. */
+        var select = $("#language-select");
+        if (select) select.value = state.lang;
+        if (!options || !options.initial) {
+          var names = { hi: "हिन्दी", kn: "ಕನ್ನಡ" };
+          notify(t("chrome.languageUnavailable", { language: names[code] || code }), true);
+        }
+        return false;
+      });
+  }
+  function wireLanguageSwitcher() {
+    var select = $("#language-select");
+    if (!select) return;
+    select.addEventListener("change", function () { setLanguage(select.value); });
+  }
+  function initLanguage() {
+    var saved = null;
+    try { saved = localStorage.getItem(LANG_KEY); } catch (err) { saved = null; }
+    if (saved === "hi" || saved === "kn") {
+      var select = $("#language-select");
+      if (select) select.value = saved;
+      setLanguage(saved, { initial: true });
+    }
+  }
+  window.NicI18n = { t: t };
   var overallOutcomeText = function () {
-    if (!state.result || !state.result.verdict) return "Tie";
+    if (!state.result || !state.result.verdict) return t("stats.tie");
     var overall = state.result.verdict["Overall (weighted: fitness ×2)"] || "Tie";
-    return overall === "Not determined" ? "not determined" : overall;
+    return overall === "Not determined" ? t("stats.notDeterminedLower") : displayValue(overall);
   };
   var request = async function (url, options) {
     var response = await fetch(url, options || {});
     var type = response.headers.get("content-type") || "";
     if (!response.ok) {
-      var detail = type.indexOf("application/json") >= 0 ? await response.json() : { error: "Request failed (" + response.status + ")." };
-      var message = detail.error || detail.detail || "Request failed.";
+      var detail = type.indexOf("application/json") >= 0 ? await response.json() : { error: t("err.requestFailedStatus", { status: response.status }) };
+      var message = detail.error || detail.detail || t("err.requestFailed");
       if (Array.isArray(message)) message = message.map(function (item) { return item && (item.msg || item.message) || String(item); }).join(" ");
       if (message && typeof message === "object") message = JSON.stringify(message);
+      message = serverText(message);
       var error = new Error(message);
       error.status = response.status;
       throw error;
@@ -227,29 +462,30 @@
   // value covers both the empty and the non-numeric case.
   function validateNumericInputs() {
     var fields = [
-      ["dimension-input", "Dimensions", null],
-      ["population-input", "Population size", null],
-      ["iterations-input", "Maximum iterations", null],
-      ["runs-input", "Independent paired runs", null],
-      ["seed-input", "Random seed", "42"],
-      ["ssa-c1a", "SSA c\u2081 amplitude", "2"],
-      ["ssa-c1b", "SSA c\u2081 decay", "4"],
-      ["hho-energy", "HHO escape energy amplitude", "2"],
-      ["hho-beta", "HHO L\u00e9vy flight \u03b2", "1.5"]
+      ["dimension-input", "experiment.labelDimensions", null],
+      ["population-input", "experiment.labelPopulationSize", null],
+      ["iterations-input", "experiment.labelIterations", null],
+      ["runs-input", "experiment.labelRuns", null],
+      ["seed-input", "experiment.labelSeed", "42"],
+      ["ssa-c1a", "experiment.labelSsaC1Amplitude", "2"],
+      ["ssa-c1b", "experiment.labelSsaC1Decay", "4"],
+      ["hho-energy", "experiment.labelHhoEnergy", "2"],
+      ["hho-beta", "experiment.labelHhoBeta", "1.5"]
     ];
     for (var i = 0; i < fields.length; i++) {
       var el = $("#" + fields[i][0]);
       if (!el) continue;
       var raw = el.value;
       if (raw === "" || raw === null || Number.isNaN(Number(raw))) {
-        return fields[i][1] + " is empty — enter a number" + (fields[i][2] ? " or restore the default " + fields[i][2] : "") + " before running the study.";
+        return t(fields[i][2] ? "experiment.fieldEmptyDefault" : "experiment.fieldEmpty",
+          { label: t(fields[i][1]), default: fields[i][2] });
       }
     }
     if ($("#custom-bounds").checked) {
       var lb = $("#lower-bound").value;
       var ub = $("#upper-bound").value;
-      if (lb === "" || lb === null || Number.isNaN(Number(lb))) return "Lower boundary is empty — enter a number before running the study.";
-      if (ub === "" || ub === null || Number.isNaN(Number(ub))) return "Upper boundary is empty — enter a number before running the study.";
+      if (lb === "" || lb === null || Number.isNaN(Number(lb))) return t("experiment.lowerBoundaryEmpty");
+      if (ub === "" || ub === null || Number.isNaN(Number(ub))) return t("experiment.upperBoundaryEmpty");
     }
     return null;
   }
@@ -284,7 +520,7 @@
       $("#upper-bound").value = config.ub;
     }
     $("#bounds-grid").hidden = !$("#custom-bounds").checked;
-    $("#bounds-default-note").textContent = $("#custom-bounds").checked ? "Custom boundaries active" : "Using benchmark defaults";
+    $("#bounds-default-note").textContent = $("#custom-bounds").checked ? t("experiment.customBoundariesActive") : t("experiment.usingBenchmarkDefaults");
     $("#sim-benchmark").value = config.func_key || "sphere";
     persistConfig();
   }
@@ -298,7 +534,8 @@
       $("#lower-bound").value = bench.lb;
       $("#upper-bound").value = bench.ub;
     }
-    $("#benchmark-hint").textContent = bench.modality + " · search bounds [" + bench.lb + ", " + bench.ub + "]";
+    $("#benchmark-hint").textContent = t("experiment.benchmarkHint",
+      { modality: benchText(bench, "modality"), lb: bench.lb, ub: bench.ub });
     renderBenchmarkFeature(bench);
   }
   function updateBudget() {
@@ -306,19 +543,23 @@
     var it = Number($("#iterations-input").value) || 200;
     var runs = Number($("#runs-input").value) || 30;
     var mode = $("#budget-select").value;
-    var budget = mode === "fe" ? number.format(n * (it + 1)) + " evaluations" : number.format(it) + " iterations";
-    $("#budget-summary").textContent = "Budget: " + budget + " per optimizer per run";
-    $("#budget-explainer").textContent = (mode === "fe" ? "Both algorithms use exactly this many evaluations per run; actual counts are in the run table." : "The algorithms may use different evaluation counts; actual counts are in the run table.");
+    var budget = mode === "fe" ? t("experiment.budgetEvaluations", { count: number.format(n * (it + 1)) })
+      : t("experiment.budgetIterations", { count: number.format(it) });
+    $("#budget-summary").textContent = t("experiment.budgetSummary", { budget: budget });
+    $("#budget-explainer").textContent = t(mode === "fe" ? "experiment.budgetExplainerFe" : "experiment.budgetExplainerIter");
     var total = n * (it + 1) * runs * 2;
     // The tag sits above the run-level table, so once a study is displayed it
     // must read that study's run count — never the form's current value.
-    if (!state.result) $("#run-count-tag").textContent = runs + " paired runs";
-    if (runs > 10) $("#budget-explainer").textContent += " Estimated work (nominal): " + number.format(total) + " candidate evaluations.";
+    if (!state.result) $("#run-count-tag").textContent = t("common.pairedRuns", { runs: runs });
+    if (runs > 10) $("#budget-explainer").textContent += t("experiment.estimatedWork", { total: number.format(total) });
   }
 
   // P2-7: one place that updates the study status everywhere it is shown,
   // including the compact status caption in the ≤880px icon rail.
-  function setStudyStatus(text) {
+  function setStudyStatus(key, params) {
+    state.studyStatusKey = key;
+    state.studyStatusParams = params || null;
+    var text = t(key, params);
     $("#sidebar-study-status").textContent = text;
     var rail = $("#rail-study-status");
     if (rail) rail.textContent = text;
@@ -329,8 +570,8 @@
     var toggle = $("#rail-toggle");
     if (toggle) {
       toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-      toggle.setAttribute("aria-label", expanded ? "Collapse navigation" : "Expand navigation");
-      toggle.setAttribute("title", expanded ? "Collapse navigation" : "Expand navigation");
+      toggle.setAttribute("aria-label", t(expanded ? "nav.collapseNavigation" : "nav.expandNavigation"));
+      toggle.setAttribute("title", t(expanded ? "nav.collapseNavigation" : "nav.expandNavigation"));
     }
   }
   function setView(name, options) {
@@ -389,7 +630,7 @@
     document.body.classList.toggle("drawer-open", isOpen);
     $("#sidebar").inert = isMobile && !isOpen;
     $("#menu-button").setAttribute("aria-expanded", isOpen ? "true" : "false");
-    $("#menu-button").setAttribute("aria-label", isOpen ? "Close navigation" : "Open navigation");
+    $("#menu-button").setAttribute("aria-label", t(isOpen ? "nav.closeNavigation" : "nav.openNavigation"));
   }
   function wireNavigation() {
     $$(".nav-link").forEach(function (button) { button.addEventListener("click", function () { setView(button.dataset.view); }); });
@@ -448,7 +689,7 @@
       }
       if (event.target.id === "custom-bounds") {
         $("#bounds-grid").hidden = !event.target.checked;
-        $("#bounds-default-note").textContent = event.target.checked ? "Custom boundaries active" : "Using benchmark defaults";
+        $("#bounds-default-note").textContent = event.target.checked ? t("experiment.customBoundariesActive") : t("experiment.usingBenchmarkDefaults");
       }
       persistConfig();
     });
@@ -506,7 +747,7 @@
       card.type = "button";
       card.className = "benchmark-card";
       card.dataset.benchmark = bench.key;
-      card.innerHTML = '<div class="landscape3d-host" hidden></div><canvas aria-hidden="true"></canvas><div class="benchmark-card-copy"><span>' + escapeHtml(bench.modality.split(",")[0]) + '</span><h3>' + escapeHtml(bench.name) + '</h3><p>' + escapeHtml(bench.description) + '</p><code class="benchmark-formula">' + escapeHtml(bench.formula) + '</code><span class="benchmark-hint">Select to inspect →</span></div>';
+      card.innerHTML = '<div class="landscape3d-host" hidden></div><canvas aria-hidden="true"></canvas><div class="benchmark-card-copy"><span>' + escapeHtml(benchText(bench, "modalityShort")) + '</span><h3>' + escapeHtml(bench.name) + '</h3><p>' + escapeHtml(benchText(bench, "description")) + '</p><code class="benchmark-formula">' + escapeHtml(bench.formula) + '</code><span class="benchmark-hint">' + escapeHtml(t("benchmarks.selectToInspect")) + '</span></div>';
       card.addEventListener("click", function () {
         var restartSimulation = Boolean(state.snapshot && state.snapshot.benchmark !== bench.key);
         $("#benchmark-select").value = bench.key;
@@ -522,10 +763,10 @@
   function renderBenchmarkFeature(bench) {
     if (!bench) return;
     $("#benchmark-feature-title").textContent = bench.name;
-    $("#benchmark-feature-description").textContent = bench.description;
+    $("#benchmark-feature-description").textContent = benchText(bench, "description");
     $("#benchmark-feature-formula").textContent = bench.formula;
     $("#benchmark-feature-bounds").textContent = "[" + bench.lb + ", " + bench.ub + "]";
-    $("#benchmark-feature-modality").textContent = bench.modality.split(",")[0];
+    $("#benchmark-feature-modality").textContent = benchText(bench, "modalityShort");
     $("#benchmark-feature-optimum").textContent = "(" + bench.optimum + ", …, " + bench.optimum + ")";
     renderLandscapeSurface("feature", $("#benchmark-feature-3d"), $("#benchmark-feature-canvas"), bench.key, bench.lb, bench.ub, 100);
     renderBenchmarkCanvases();
@@ -650,20 +891,20 @@
       btn3d.disabled = !supported || landscape3dLoading;
       btn3d.textContent = landscape3dLoading ? "3D…" : "3D";
       btn3d.setAttribute("aria-busy", landscape3dLoading ? "true" : "false");
-      btn3d.title = supported ? "" : "3D needs WebGL, which this browser can't provide";
+      btn3d.title = supported ? "" : t("benchmarks.needWebglTitle");
     }
     var note = $("#benchmark-section-note");
     if (note) note.textContent = mode === "3d" && supported && window.Landscape3D
-      ? "Interactive 3D surfaces · drag the large landscape to rotate · measured runs use all dimensions"
-      : "Illustrative 2D slices · measured runs use all dimensions";
+      ? t("benchmarks.sectionNote3d")
+      : t("benchmarks.sectionNote2d");
     var webglNote = $("#landscape-webgl-note");
     if (webglNote) {
       if (landscape3dLoadFailed) {
         webglNote.hidden = false;
-        webglNote.textContent = "3D could not be loaded — check your connection and tap 3D to retry. Landscapes stay in 2D.";
+        webglNote.textContent = t("benchmarks.loadFailedNote");
       } else {
         webglNote.hidden = supported;
-        webglNote.textContent = "3D surfaces need WebGL — this browser can’t provide it, so landscapes stay in 2D.";
+        webglNote.textContent = t("benchmarks.needWebglNote");
       }
     }
     var show3d = mode === "3d" && supported && Boolean(window.Landscape3D);
@@ -674,11 +915,11 @@
   }
   function setLandscapeMode(mode) {
     if (mode !== "2d" && mode !== "3d") return;
-    if (mode === "3d" && !landscapeSupported()) { notify("3D surfaces need WebGL — this browser can't provide them.", true); return; }
+    if (mode === "3d" && !landscapeSupported()) { notify(t("benchmarks.notifyNeedWebgl"), true); return; }
     try { localStorage.setItem(LANDSCAPE_MODE_KEY, mode); } catch (err) { /* private mode: keep the session-only choice */ }
     if (mode === "2d") disposeLandscape3D();
     applyLandscapeModeUI();
-    announce(mode === "3d" ? "3D landscape view on." : "2D landscape view on.");
+    announce(t(mode === "3d" ? "benchmarks.announce3dOn" : "benchmarks.announce2dOn"));
     /* P2-LAZY: first 3D toggle fetches the stack (explicit click, so
        it also retries after an earlier load failure); the success
        handler re-renders. Until then the 2D surfaces stay up. */
@@ -787,28 +1028,26 @@
       btn3d.disabled = !supported || sim3dLoading || (state.snapshot && dim !== 2 && dim !== 3);
       btn3d.textContent = sim3dLoading ? "3D…" : "3D";
       btn3d.setAttribute("aria-busy", sim3dLoading ? "true" : "false");
-      btn3d.title = !supported ? "3D needs WebGL, which this browser can't provide"
-        : (state.snapshot && dim !== 2 && dim !== 3) ? "3D is available for 2- and 3-dimensional searches"
+      btn3d.title = !supported ? t("simulation.needWebglTitle")
+        : (state.snapshot && dim !== 2 && dim !== 3) ? t("simulation.availableTitle")
         : "";
     }
     var note = $("#sim-view-note");
     if (note) {
       if (!supported) {
         note.hidden = false;
-        note.textContent = "3D needs WebGL — this browser can't provide it, so the simulation stays in 2D.";
+        note.textContent = t("simulation.needWebglNote");
       } else if (sim3dLoadFailed) {
         note.hidden = false;
-        note.textContent = "3D could not be loaded — check your connection and tap 3D to retry. The simulation stays in 2D.";
+        note.textContent = t("simulation.loadFailedNote");
       } else if (state.snapshot && dim !== 2 && dim !== 3) {
         var cfgDim = state.config && Number.isFinite(Number(state.config.dim)) ? Number(state.config.dim) : null;
         note.hidden = false;
-        note.textContent = "3D is available for 2- and 3-dimensional searches — this one runs in "
-          + (cfgDim ? cfgDim + " dimensions" : "more than 3 dimensions") + ", so it stays in 2D.";
+        note.textContent = cfgDim ? t("simulation.availableDimNote", { dim: cfgDim })
+          : t("simulation.availableMoreNote");
       } else if (mode === "3d" && window.Sim3D) {
         note.hidden = false;
-        note.textContent = dim === 3
-          ? "3D · agents at (x₁, x₂, x₃), colour = fitness · drag to rotate · scroll to zoom"
-          : "3D · agents sit on the landscape surface (height = fitness) · drag to rotate · scroll to zoom";
+        note.textContent = t(dim === 3 ? "simulation.note3dDim3" : "simulation.note3dDim2");
       } else {
         note.hidden = true;
         note.textContent = "";
@@ -816,22 +1055,22 @@
     }
     var explain = $("#sim-explain p");
     if (explain) {
-      if (mode === "3d" && dim === 3) explain.textContent = "Agents are plotted at (x₁, x₂, x₃); colour encodes fitness (lime = low, navy = high). No surface is drawn — at three dimensions the landscape underneath would still be a 2D slice.";
-      else if (mode === "3d" && dim === 2) explain.textContent = "Agents sit on the landscape surface — height is log-scaled fitness, so you can watch the population climb and descend.";
-      else explain.textContent = "For dimensions above two, the canvas shows the first two coordinates. Fitness is still evaluated in the full configured dimension.";
+      if (mode === "3d" && dim === 3) explain.textContent = t("simulation.explainDim3");
+      else if (mode === "3d" && dim === 2) explain.textContent = t("simulation.explainDim2");
+      else explain.textContent = t("simulation.explainDefault");
     }
     syncResetViewButton();
   }
   function setSimMode(mode) {
     if (mode !== "2d" && mode !== "3d") return;
-    if (mode === "3d" && !sim3dSupported()) { notify("3D needs WebGL — this browser can't provide it.", true); return; }
+    if (mode === "3d" && !sim3dSupported()) { notify(t("simulation.notifyNeedWebgl"), true); return; }
     if (mode === "3d" && state.snapshot && simDim(state.snapshot) !== 2 && simDim(state.snapshot) !== 3) {
-      notify("3D is available for 2- and 3-dimensional searches.", true); return;
+      notify(t("simulation.notifyAvailable"), true); return;
     }
     try { localStorage.setItem(SIM3D_MODE_KEY, mode); } catch (err) { /* private mode: keep the session-only choice */ }
     if (mode === "2d") disposeSim3D();
     applySimModeUI();
-    announce(mode === "3d" ? "3D simulation view on." : "2D simulation view on.");
+    announce(t(mode === "3d" ? "simulation.announce3dOn" : "simulation.announce2dOn"));
     /* P2-LAZY: first 3D toggle fetches the stack (explicit click, so
        it also retries after an earlier load failure); the success
        handler redraws. Until then the 2D canvas stays up. */
@@ -846,7 +1085,7 @@
     var resetViewBtn = $("#sim-reset-view-btn");
     if (resetViewBtn) resetViewBtn.addEventListener("click", function () {
       resetSim3DView();
-      announce("3D view reset to the default angle.");
+      announce(t("simulation.announceResetView"));
     });
     /* Fix P1-A: the draw loop now skips redraws when nothing changed,
        but OrbitControls damping only advances on controls.update()
@@ -941,7 +1180,7 @@
   }
   function renderChart(series) {
     var container=$("#convergence-chart");
-    if(!series||!series.SSA||!series.HHO){container.innerHTML='<div class="chart-empty">Run a study to see convergence.</div>';return;}
+    if(!series||!series.SSA||!series.HHO){container.innerHTML='<div class="chart-empty">'+escapeHtml(t("results.chartEmpty"))+'</div>';return;}
     // P2-19: render at the container's actual width instead of a fixed 720px
     // viewBox — at 390px the old fixed viewBox scaled 9px tick labels down
     // to ~4px. Font sizes below are true rendered pixels at any width.
@@ -979,8 +1218,8 @@
       }
       paths+='<circle cx="'+X(n-1,n)+'" cy="'+Y(item.median[n-1])+'" r="3.5" fill="'+color+'"/>';
     });
-    var xlabels='<text x="'+left+'" y="'+(height-7)+'" fill="#77736c" font-size="10">0</text><text x="'+(left+innerW/2)+'" y="'+(height-7)+'" text-anchor="middle" fill="#77736c" font-size="10">FUNCTION EVALUATIONS</text><text x="'+(width-right)+'" y="'+(height-7)+'" text-anchor="end" fill="#77736c" font-size="10">'+escapeHtml(number.format(series.SSA.x[series.SSA.x.length-1]||0))+'</text>';
-    container.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Median best-so-far fitness across function evaluations">'+grid+paths+xlabels+'</svg>';
+    var xlabels='<text x="'+left+'" y="'+(height-7)+'" fill="#77736c" font-size="10">0</text><text x="'+(left+innerW/2)+'" y="'+(height-7)+'" text-anchor="middle" fill="#77736c" font-size="10">' + escapeHtml(t("results.chartAxis")) + '</text><text x="'+(width-right)+'" y="'+(height-7)+'" text-anchor="end" fill="#77736c" font-size="10">'+escapeHtml(number.format(series.SSA.x[series.SSA.x.length-1]||0))+'</text>';
+    container.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+escapeHtml(t("results.chartAria"))+'">'+grid+paths+xlabels+'</svg>';
   }
   // P2-42/43: FE counts are whole numbers — show them as integers, "—" when not finite.
   var fesFmt = function(v){var n=Number(v);return Number.isFinite(n)?number.format(Math.round(n)):"—";};
@@ -991,7 +1230,7 @@
       var tr=document.createElement("tr");
       // P2-46: an exact-zero Std is float saturation (all runs identical at
       // machine precision), not measured consistency — say so in the cell.
-      var stdCell=Number(row.Std)===0?"0 (all runs identical)":fmt(row.Std);
+      var stdCell=Number(row.Std)===0?escapeHtml(t("results.allRunsIdentical")):fmt(row.Std);
       tr.innerHTML='<td><span class="table-algo '+(row.algorithm==="HHO"?"hho":"")+'"><i></i>'+escapeHtml(row.algorithm)+'</span></td>'+
         '<td>'+fmt(row.Best)+'</td><td>'+fmt(row.Median)+'</td><td>'+fmt(row.Mean)+'</td><td>'+fmt(row.Worst)+'</td><td>'+stdCell+'</td>'+
         '<td>'+fesFmt(row["Mean FEs"])+'</td><td>'+fmt(row["Mean iterations"],4)+'</td><td>'+fesFmt(row["Median FEs to 99% of improvement"])+'</td>'+
@@ -1013,54 +1252,57 @@
     var overall=result.verdict["Overall (weighted: fitness ×2)"]||"Tie";
     $("#insights-empty").hidden=true;
     $("#insights-results").hidden=false;
-    $("#insights-status").textContent="RESULTS READY";
-    $("#result-context-title").textContent=cfg.benchmark+" · "+cfg.dim+" dimensions";
-    $("#result-context-copy").textContent=cfg.runs+" paired runs · "+cfg.pop_size+" agents · seed "+cfg.seed+" · "+(cfg.budget_mode==="fe"?"FE budget "+number.format(cfg.fe_budget)+" (equal for both algorithms; actual counts in the table)":"equal iterations");
+    $("#insights-status").textContent=t("results.statusReady");
+    $("#result-context-title").textContent=t("results.contextTitle",{benchmark:cfg.benchmark,dim:cfg.dim});
+    $("#result-context-copy").textContent=cfg.budget_mode==="fe"
+      ?t("results.contextCopyFe",{runs:cfg.runs,pop:cfg.pop_size,seed:cfg.seed,budget:number.format(cfg.fe_budget)})
+      :t("results.contextCopyIter",{runs:cfg.runs,pop:cfg.pop_size,seed:cfg.seed});
     var meanWinner="Tie", ssaMean, hhoMean;
     result.summary.forEach(function(row){if(row.algorithm==="SSA")ssaMean=row.Mean;if(row.algorithm==="HHO")hhoMean=row.Mean;});
     if(ssaMean<hhoMean)meanWinner="SSA";else if(hhoMean<ssaMean)meanWinner="HHO";
     var success=Math.max.apply(null,result.summary.map(function(row){return Number(row["Success rate (%)"]||0);}));
     var fitnessSig=result.verdict["Better fitness"]==="SSA"||result.verdict["Better fitness"]==="HHO";
     var overallUndetermined=overall==="Not determined";
-    var overallNote=overallUndetermined?(result.wilcoxon.n_pairs<6?"Too few runs for a verdict":"No overall winner — fitness difference not significant"):"Score "+result.score.SSA+" : "+result.score.HHO+" — fitness ×2, speed / consistency / time ×1";
+    var overallNote=overallUndetermined?t(result.wilcoxon.n_pairs<6?"results.overallNoteTooFew":"results.overallNoteNoWinner")
+      :t("results.overallScoreNote",{ssa:result.score.SSA,hho:result.score.HHO});
     var kpis=[
-      ["OVERALL SCORE",overall,overallNote,"kpi-dark"],
-      ["LOWER MEAN FITNESS",meanWinner,meanWinner==="Tie"?"Similar measured means":meanWinner+" has lower mean final fitness"+(fitnessSig?"":" — not statistically significant"),""],
-      ["PAIRED RUNS",number.format(cfg.runs),cfg.runs<6?"Too few runs for a Wilcoxon test":cfg.runs<30?"Preview depth — use 30 for a stable comparison":"Recommended statistical depth",""],
-      ["BEST SUCCESS RATE",fmt(success,3)+"%","Error ≤ "+fmt(cfg.success_tol,2),""]];
-    $("#results-kpis").innerHTML=kpis.map(function(item){return '<div class="kpi-card '+item[3]+'"><span>'+item[0]+'</span><strong>'+escapeHtml(item[1])+'</strong><small>'+escapeHtml(item[2])+'</small></div>';}).join("");
+      [t("results.kpiOverallScore"),displayValue(overall),overallNote,"kpi-dark"],
+      [t("results.kpiLowerMeanFitness"),displayValue(meanWinner),meanWinner==="Tie"?t("results.similarMeans"):t(fitnessSig?"results.hasLowerMean":"results.hasLowerMeanNotSig",{winner:meanWinner}),""],
+      [t("results.kpiPairedRuns"),number.format(cfg.runs),t(cfg.runs<6?"results.tooFewWilcoxon":cfg.runs<30?"results.previewDepth":"results.recommendedDepth"),""],
+      [t("results.kpiBestSuccessRate"),fmt(success,3)+"%",t("results.errorTol",{tol:fmt(cfg.success_tol,2)}),""]];
+    $("#results-kpis").innerHTML=kpis.map(function(item){return '<div class="kpi-card '+item[3]+'"><span>'+escapeHtml(item[0])+'</span><strong>'+escapeHtml(item[1])+'</strong><small>'+escapeHtml(item[2])+'</small></div>';}).join("");
     renderChart(result.curves);
-    $("#chart-budget-caption").textContent=cfg.budget_mode==="fe"?number.format(cfg.fe_budget)+" FE budget":"Equal iterations";
-    var win=overall==="SSA"||overall==="HHO"?overall:"Not determined";
-    $("#verdict-lead").innerHTML='<span>'+(overallUndetermined?"OVERALL VERDICT":"WEIGHTED OUTCOME")+'</span><strong>'+escapeHtml(win)+'</strong>';
+    $("#chart-budget-caption").textContent=cfg.budget_mode==="fe"?t("results.chartBudgetFe",{budget:number.format(cfg.fe_budget)}):t("results.equalIterations");
+    var win=overall==="SSA"||overall==="HHO"?overall:displayValue("Not determined");
+    $("#verdict-lead").innerHTML='<span>'+escapeHtml(t(overallUndetermined?"results.overallVerdict":"results.weightedOutcome"))+'</span><strong>'+escapeHtml(win)+'</strong>';
     var v=result.verdict;
     // P2-42: show the median FEs-to-99% numbers the verdict is decided on,
     // so the reader can check why the row was awarded.
     var fes99={};
     result.summary.forEach(function(row){fes99[row.algorithm]=row["Median FEs to 99% of improvement"];});
     var entries=[
-      ["Paired final fitness",v["Better fitness"]],
-      ["Faster to 99% improvement (median FEs — SSA "+fesFmt(fes99.SSA)+", HHO "+fesFmt(fes99.HHO)+")",v["Fewer FEs to 99% of improvement"]],
-      ["More consistent",v["More consistent (lower std)"]],
-      ["Less execution time",v["Less execution time"]]
+      [t("results.verdictPairedFitness"),displayValue(v["Better fitness"])],
+      [t("results.verdictFaster99",{ssa:fesFmt(fes99.SSA),hho:fesFmt(fes99.HHO)}),displayValue(v["Fewer FEs to 99% of improvement"])],
+      [t("results.verdictMoreConsistent"),displayValue(v["More consistent (lower std)"])],
+      [t("results.verdictLessTime"),displayValue(v["Less execution time"])]
     ];
     $("#verdict-list").innerHTML=entries.map(function(entry){return '<div class="verdict-row"><span>'+escapeHtml(entry[0])+'</span><strong>'+escapeHtml(entry[1])+'</strong></div>';}).join("");
     var wx=result.wilcoxon;
-    $("#wilcoxon-note").textContent=wx.interpretation+" (α = "+wx.alpha+", "+wx.n_pairs+" pairs). Each benchmark is tested separately at α = 0.05 with no multiple-comparison correction.";
+    $("#wilcoxon-note").textContent=t("results.wilcoxonNote",{interpretation:serverText(wx.interpretation),alpha:wx.alpha,pairs:wx.n_pairs});
     renderSummaryRows(result.summary);
     renderRunRows(result.rows);
-    $("#run-count-tag").textContent = cfg.runs + " paired runs";
+    $("#run-count-tag").textContent = t("common.pairedRuns", { runs: cfg.runs });
     $("#overview-result-empty").hidden=true;
     $("#overview-result").hidden=false;
     $("#overview-run-status").classList.add("has-run");
-    $("#overview-run-status").innerHTML="<i></i> Latest study complete";
-    $("#overview-result").innerHTML='<div class="overview-result-row"><div class="overview-mini"><span>Overall outcome</span><strong>'+escapeHtml(overall)+'</strong></div><div class="overview-mini"><span>Benchmark</span><strong>'+escapeHtml(cfg.benchmark)+'</strong></div><div class="overview-mini"><span>Paired runs</span><strong>'+number.format(cfg.runs)+'</strong></div></div>';
-    setStudyStatus("Study complete · "+cfg.benchmark);
+    $("#overview-run-status").innerHTML="<i></i> "+escapeHtml(t("overview.latestStudyComplete"));
+    $("#overview-result").innerHTML='<div class="overview-result-row"><div class="overview-mini"><span>'+escapeHtml(t("overview.overallOutcome"))+'</span><strong>'+escapeHtml(displayValue(overall))+'</strong></div><div class="overview-mini"><span>'+escapeHtml(t("overview.benchmarkLabel"))+'</span><strong>'+escapeHtml(cfg.benchmark)+'</strong></div><div class="overview-mini"><span>'+escapeHtml(t("overview.pairedRunsLabel"))+'</span><strong>'+number.format(cfg.runs)+'</strong></div></div>';
+    setStudyStatus("overview.studyCompleteBenchmark", { benchmark: cfg.benchmark });
     $("#sidebar-study-count").textContent=number.format(cfg.runs);
     $("#report-download").disabled=false;
     $("#report-csv").disabled=false;
     $("#insight-csv").disabled=false;
-    $("#report-help").textContent="Current report includes "+cfg.benchmark+" results.";
+    $("#report-help").textContent=t("reports.helpCurrent",{benchmark:cfg.benchmark});
     localStorage.setItem("nic-lab-job",state.jobId||"");
     if(localStorage.getItem("nic-lab-active-job")===state.jobId)localStorage.removeItem("nic-lab-active-job");
   }
@@ -1070,7 +1312,7 @@
     var sharedActiveJob=localStorage.getItem("nic-lab-active-job");
     if(state.jobRequestBusy||state.jobRestoreBusy||state.activeJobId||sharedActiveJob){
       if(sharedActiveJob&&sharedActiveJob!==state.activeJobId)restoreLastJob();
-      notify("An experiment is already running. Wait for it to finish before starting another.",true);return;
+      notify(t("experiment.alreadyRunning"),true);return;
     }
     var error=$("#form-error");error.hidden=true;
     var config=readConfig();
@@ -1081,14 +1323,14 @@
     // any request is sent — never let Number("") -> 0 reach the server.
     var inputError=validateNumericInputs();
     if(inputError){error.textContent=inputError;error.hidden=false;announce(inputError);return;}
-    if(config.lb!==null&&config.ub!==null&&config.lb>=config.ub){error.textContent="Lower boundary must be smaller than upper boundary.";error.hidden=false;announce("Lower boundary must be smaller than upper boundary.");return;}
+    if(config.lb!==null&&config.ub!==null&&config.lb>=config.ub){error.textContent=t("experiment.lowerBoundaryError");error.hidden=false;announce(t("experiment.lowerBoundaryError"));return;}
     var runEpoch=++state.jobEpoch;
     state.jobRequestBusy=true;
     state.activeJobId=null;
     persistConfig();
-    if(pendingConfigChanged)notify("Recovering an earlier submission before running the edited settings.");
+    if(pendingConfigChanged)notify(t("experiment.recoveringEarlier"));
     $("#run-button").disabled=true;
-    $("#run-button").innerHTML="Running paired study <span>…</span>";
+    $("#run-button").innerHTML=escapeHtml(t("experiment.runningPairedStudy"))+" <span>…</span>";
     $("#run-progress").hidden=false;
     $("#run-progress-bar").style.width="2%";
     try {
@@ -1101,16 +1343,16 @@
         clearPendingSubmission(idempotencyKey);
         return created;
       },config);
-      if(!started){if(localStorage.getItem("nic-lab-active-job"))restoreLastJob();notify("Another browser tab is already submitting or running an experiment.",true);return;}
+      if(!started){if(localStorage.getItem("nic-lab-active-job"))restoreLastJob();notify(t("experiment.anotherTab"),true);return;}
       if(runEpoch!==state.jobEpoch)return;
       var benchName=(state.meta.benchmarks.find(function(b){return b.key===config.func_key;})||{}).name||config.func_key;
-      announce("Paired study started: "+benchName+", "+config.runs+" paired runs.");
+      announce(t("experiment.announceStarted",{benchmark:benchName,runs:config.runs}));
       var completed=await pollJob(started.id,runEpoch);
       if(!completed){if(runEpoch===state.jobEpoch){state.activeJobId=null;state.jobEpoch++;restoreLastJob();}return;}
       if(runEpoch!==state.jobEpoch)return;
-      if(pendingConfigChanged){setView("workbench");notify("The earlier experiment was recovered. Click Run paired study again to start your edited settings.");return;}
+      if(pendingConfigChanged){setView("workbench");notify(t("experiment.earlierRecovered"));return;}
       setView("insights");
-      notify("Paired study complete. Overall outcome: "+overallOutcomeText()+". Your measured results are ready.");
+      notify(t("experiment.studyCompleteNotify",{overall:overallOutcomeText()}));
     } catch(err) {
       if(runEpoch!==state.jobEpoch)return;
       if(err.status&&err.status<500)clearPendingSubmission();
@@ -1123,7 +1365,7 @@
     } finally {
       if(runEpoch===state.jobEpoch)clearJobProgress();
       $("#run-button").disabled=false;
-      $("#run-button").innerHTML="Run paired study <span>→</span>";
+      $("#run-button").innerHTML=escapeHtml(t("experiment.runPairedStudy"))+" <span>→</span>";
       state.jobRequestBusy=false;
     }
   }
@@ -1195,7 +1437,7 @@
       catch(err){
         if((epoch!=null&&epoch!==state.jobEpoch)||state.activeJobId!==jobId||localStorage.getItem("nic-lab-active-job")!==jobId)return false;
         if(err.status===404)throw err;
-        $("#run-stage").textContent="Reconnecting to local experiment";
+        $("#run-stage").textContent=t("experiment.reconnecting");
         await new Promise(function(resolve){setTimeout(resolve,700);});
         continue;
       }
@@ -1203,13 +1445,14 @@
       var percent=Math.round((job.progress||0)*100);
       $("#run-progress-bar").style.width=Math.max(2,percent)+"%";
       $("#run-percent").textContent=percent+"%";
-      $("#run-stage").textContent=job.message||"Working";
+      $("#run-stage").textContent=serverText(job.message)||t("job.working");
       // W3-5: announce progress milestones only (the per-poll stage text
       // is not live — announcing every poll would spam a screen reader).
-      [25,50,75].forEach(function(m){if(percent>=m&&!announcedMilestones[m]){announcedMilestones[m]=true;announce("Study "+m+"% complete.");}});
-      setStudyStatus(job.state==="complete"?"Study complete":"Running · "+job.state);
+      [25,50,75].forEach(function(m){if(percent>=m&&!announcedMilestones[m]){announcedMilestones[m]=true;announce(t("experiment.studyPercent",{percent:m}));}});
+      setStudyStatus(job.state==="complete"?"experiment.studyComplete":"experiment.runningState",
+        { state: t("job.state" + job.state.charAt(0).toUpperCase() + job.state.slice(1)) });
       if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);settled=true;}
-      else if(job.state==="error"){var failure=new Error(job.message||"Experiment failed.");failure.jobTerminal=true;throw failure;}
+      else if(job.state==="error"){var failure=new Error(serverText(job.message)||t("experiment.experimentFailed"));failure.jobTerminal=true;throw failure;}
       else await new Promise(function(resolve){setTimeout(resolve,450);});
     }
     $("#run-progress").hidden=true;
@@ -1236,7 +1479,7 @@
     $("#sim-step").disabled=!ready||(Boolean(state.snapshot.done)&&!state.pendingFrames.length)||Boolean(state.transition)||state.simulationBusy||state.playing||state.pausing;
     $("#sim-play").disabled=!ready||state.simulationBusy||state.pausing||(Boolean(state.snapshot.done)&&!state.pendingFrames.length);
     $("#sim-play").textContent=state.playing?"Ⅱ":"▶";
-    $("#sim-play").setAttribute("aria-label",state.playing?"Pause simulation":"Play simulation");
+    $("#sim-play").setAttribute("aria-label",t(state.playing?"simulation.pause":"simulation.play"));
     $("#sim-reset").disabled=!ready||state.simulationBusy;
   }
   function updateSimulation(snapshot, animate, skipDraw) {
@@ -1252,7 +1495,8 @@
     state.snapshot=snapshot;
     $("#sim-algorithm").value=snapshot.algorithm;
     $("#sim-benchmark").value=snapshot.benchmark;
-    $("#simulation-title").textContent=snapshot.algorithm+" · "+(state.meta.benchmarks.find(function(b){return b.key===snapshot.benchmark;})||{}).name;
+    $("#simulation-title").textContent=t("simulation.titlePattern",{algorithm:snapshot.algorithm,
+      benchmark:(state.meta.benchmarks.find(function(b){return b.key===snapshot.benchmark;})||{}).name});
     $("#sim-iteration").textContent=number.format(snapshot.iteration);
     $("#sim-fitness").textContent=fmt(snapshot.best_fit,4);
     $("#sim-fes").textContent=number.format(snapshot.fes);
@@ -1270,15 +1514,17 @@
       $("#sim-spread").textContent="—";
     }
     $("#sim-progress-bar").style.width=Math.round(snapshot.progress*100)+"%";
-    $("#sim-progress-label").textContent=snapshot.done?"Search budget reached":Math.round(snapshot.progress*100)+"% of search budget";
+    $("#sim-progress-label").textContent=snapshot.done?t("simulation.progressReached")
+      :t("simulation.progressPercent",{percent:Math.round(snapshot.progress*100)});
     $("#sim-overlay").hidden=true;
-    $("#sim-start").textContent="Restart population";
+    $("#sim-start").textContent=t("simulation.restartPopulation");
     syncSimulationControls();
-    setStudyStatus("Live simulation · "+snapshot.algorithm);
+    setStudyStatus("simulation.studyStatusLive", { algorithm: snapshot.algorithm });
     if(state.simulationId)localStorage.setItem("nic-lab-simulation",state.simulationId);
     // W3-5: announce completion once, on the not-done -> done transition
     // (the per-frame iteration counter is deliberately not live).
-    if(snapshot.done&&(!previous||!previous.done))announce("Simulation complete: "+snapshot.algorithm+" reached the search budget at iteration "+number.format(snapshot.iteration)+", best fitness "+fmt(snapshot.best_fit,4)+".");
+    if(snapshot.done&&(!previous||!previous.done))announce(t("simulation.announceComplete",{algorithm:snapshot.algorithm,
+        iteration:number.format(snapshot.iteration),fitness:fmt(snapshot.best_fit,4)}));
     // 3D Phase 2b: the frame may change what the 3D toggle can offer
     // (a new sim at another dimension), so refresh it before drawing.
     applySimModeUI();
@@ -1356,7 +1602,7 @@
     if(state.playTimer!==null){cancelAnimationFrame(state.playTimer);state.playTimer=null;}
     if(clearPending){state.pendingFrames=[];state.transition=null;state.batchToken++;state.batchesInFlight=0;state.batchPromises=[];state.simTrails=[];}
     $("#sim-play").textContent="▶";
-    $("#sim-play").setAttribute("aria-label","Play simulation");
+    $("#sim-play").setAttribute("aria-label",t("simulation.play"));
     syncSimulationControls();
     if(state.snapshot)drawSimulation();
   }
@@ -1368,7 +1614,7 @@
     state.snapshot=null;
     state.simulationBusy=false;
     if(!oldId||localStorage.getItem("nic-lab-simulation")===oldId)localStorage.removeItem("nic-lab-simulation");
-    $("#simulation-title").textContent="Ready to initialize";
+    $("#simulation-title").textContent=t("simulation.readyToInitialize");
     $("#sim-iteration").textContent="—";
     $("#sim-fitness").textContent="—";
     $("#sim-fes").textContent="—";
@@ -1377,11 +1623,11 @@
     var zoomBadge=$("#canvas-zoom");
     if(zoomBadge){zoomBadge.hidden=true;zoomBadge.textContent="";}
     $("#sim-progress-bar").style.width="0%";
-    $("#sim-progress-label").textContent="Awaiting a population";
+    $("#sim-progress-label").textContent=t("simulation.awaitingPopulation");
     $("#sim-overlay").hidden=false;
-    $("#sim-start").textContent="Initialize population";
+    $("#sim-start").textContent=t("simulation.initializePopulation");
     syncSimulationControls();
-    setStudyStatus("Ready to initialize");
+    setStudyStatus("simulation.readyToInitialize");
   }
   function showSimulationRequestError(err) {
     if(err.status===404)clearSimulationState();
@@ -1581,7 +1827,7 @@
     if (state.snapshot) drawSimulation();
     state.pausing = false;
     syncSimulationControls();
-    if (state.snapshot) announce("Simulation paused at iteration " + number.format(state.snapshot.iteration) + ".");
+    if (state.snapshot) announce(t("simulation.announcePaused", { iteration: number.format(state.snapshot.iteration) }));
   }
   function toggleSimulation() {
     if (state.simulationBusy || state.pausing) return;
@@ -1601,11 +1847,11 @@
     state.playPos=state.snapshot.iteration;
     state.lastDrawnPos=null;
     $("#sim-play").textContent="Ⅱ";
-    $("#sim-play").setAttribute("aria-label","Pause simulation");
+    $("#sim-play").setAttribute("aria-label",t("simulation.pause"));
     syncSimulationControls();
     maybePrefetchSimulation();
     scheduleSimulationFrame();
-    announce("Simulation playing: "+state.snapshot.algorithm+".");
+    announce(t("simulation.announcePlaying",{algorithm:state.snapshot.algorithm}));
   }
   async function resetSimulation() {
     if(state.simulationBusy)return;
@@ -1617,7 +1863,7 @@
     syncSimulationControls();
     try{
       var snapshot=await request("/api/v1/simulations/"+simId+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-      if(epoch===state.simulationEpoch&&simId===state.simulationId){updateSimulation(snapshot,true);resetSim3DView();announce("Simulation reset.");}
+      if(epoch===state.simulationEpoch&&simId===state.simulationId){updateSimulation(snapshot,true);resetSim3DView();announce(t("simulation.announceReset"));}
     }catch(err){if(epoch===state.simulationEpoch&&simId===state.simulationId)showSimulationRequestError(err);}
     finally{if(epoch===state.simulationEpoch&&simId===state.simulationId){state.simulationBusy=false;syncSimulationControls();maybePrefetchSimulation();}}
   }
@@ -1671,7 +1917,7 @@
       var hint3d=$("#sim-3d-hint");
       if(hint3d)hint3d.hidden=false;
       var xl=$("#canvas-xlabel");
-      if(xl)xl.textContent=simDim(snapshot)===3?"x₁ → · x₂ · x₃ · colour = fitness":"x₁ → · x₂ · height = fitness";
+      if(xl)xl.textContent=t(simDim(snapshot)===3?"simulation.axisColour":"simulation.axisHeight");
       var yl=$("#canvas-ylabel");
       if(yl)yl.hidden=true;
       var zoomBadge3d=$("#canvas-zoom");
@@ -1720,8 +1966,8 @@
       var cw=canvasEl?canvasEl.getBoundingClientRect().width:0;
       var screenSpan=cw?(span/(hi-lo))*cw:0;
       var overlapping=points.length>1&&screenSpan<24;
-      if(overlapping){zoomBadge.hidden=false;zoomBadge.textContent=points.length+" AGENTS OVERLAPPING";}
-      else if(zoom>1.2){zoomBadge.hidden=false;zoomBadge.textContent="ZOOM ×"+zoom.toFixed(1);}
+      if(overlapping){zoomBadge.hidden=false;zoomBadge.textContent=t("simulation.overlapping",{count:points.length});}
+      else if(zoom>1.2){zoomBadge.hidden=false;zoomBadge.textContent=t("simulation.zoom",{zoom:zoom.toFixed(1)});}
       else{zoomBadge.hidden=true;zoomBadge.textContent="";}
     }
     drawLandscape($("#simulation-canvas"),snapshot.benchmark,lo,hi,points,snapshot.best_pos,state.simTrails);
@@ -1729,13 +1975,13 @@
   }
 
   function downloadCsv() {
-    if(!state.jobId){notify("Run an experiment before exporting run data.",true);return;}
+    if(!state.jobId){notify(t("reports.runBeforeCsv"),true);return;}
     window.location.href="/api/v1/jobs/"+state.jobId+"/results.csv";
   }
   function downloadReport() {
-    if(!state.jobId){notify("Run an experiment before building a report.",true);return;}
+    if(!state.jobId){notify(t("reports.runBeforeReport"),true);return;}
     var params=new URLSearchParams({author:$("#report-author").value,institution:$("#report-institution").value});
-    notify("Building the report from measured results.");
+    notify(t("reports.buildingReport"));
     window.location.href="/api/v1/jobs/"+state.jobId+"/report.pdf?"+params.toString();
   }
   function restoreLastJob() {
@@ -1757,13 +2003,13 @@
     $("#run-progress").hidden=true;
     $("#run-progress-bar").style.width="0%";
     $("#run-percent").textContent="0%";
-    $("#run-stage").textContent="Preparing paired populations";
+    $("#run-stage").textContent=t("job.preparing");
   }
   function restoreCompletedJob(jobId,epoch,attempt) {
     request("/api/v1/jobs/"+jobId).then(function(job){
       if(epoch!==state.jobEpoch||localStorage.getItem("nic-lab-job")!==jobId)return;
       if(job.state==="complete"){state.jobId=jobId;renderResult(job.result);}
-      else if(job.state==="error"){localStorage.removeItem("nic-lab-job");notify(job.message||"The saved experiment did not complete.",true);}
+      else if(job.state==="error"){localStorage.removeItem("nic-lab-job");notify(serverText(job.message)||t("experiment.savedNotComplete"),true);}
     }).catch(function(err){
       if(epoch!==state.jobEpoch||localStorage.getItem("nic-lab-job")!==jobId)return;
       if(err.status===404){localStorage.removeItem("nic-lab-job");return;}
@@ -1785,14 +2031,14 @@
       if(job.state==="complete"){state.jobId=jobId;state.activeJobId=null;renderResult(job.result);}
       else if(job.state==="running"||job.state==="queued"){
         if(localStorage.getItem("nic-lab-active-job")!==jobId){localStorage.removeItem("nic-lab-job");localStorage.setItem("nic-lab-active-job",jobId);}
-        state.activeJobId=jobId;setStudyStatus("Experiment in progress");$("#run-progress").hidden=false;
+        state.activeJobId=jobId;setStudyStatus("experiment.inProgress");$("#run-progress").hidden=false;
         pollJob(jobId,epoch).then(function(completed){
-          if(completed&&epoch===state.jobEpoch&&state.jobId===jobId)notify("The saved local experiment is complete. Overall outcome: "+overallOutcomeText()+".");
+          if(completed&&epoch===state.jobEpoch&&state.jobId===jobId)notify(t("experiment.savedCompleteNotify",{overall:overallOutcomeText()}));
           else if(!completed&&epoch===state.jobEpoch){if(state.activeJobId===jobId)state.activeJobId=null;restoreLastJob();}
         }).catch(function(err){
           if(epoch===state.jobEpoch&&state.activeJobId===jobId){
             if(err.jobTerminal||err.status===404){state.activeJobId=null;if(localStorage.getItem("nic-lab-active-job")===jobId)localStorage.removeItem("nic-lab-active-job");restoreLastJob();}
-            else{$("#run-stage").textContent="Reconnecting to local experiment";window.setTimeout(function(){if(epoch===state.jobEpoch&&state.activeJobId===jobId)restoreStoredJob(jobId,epoch);},800);}
+            else{$("#run-stage").textContent=t("experiment.reconnecting");window.setTimeout(function(){if(epoch===state.jobEpoch&&state.activeJobId===jobId)restoreStoredJob(jobId,epoch);},800);}
             notify(err.message,true);
           }
         });
@@ -1801,7 +2047,7 @@
         if(localStorage.getItem("nic-lab-active-job")===jobId)localStorage.removeItem("nic-lab-active-job");
         if(localStorage.getItem("nic-lab-job")===jobId)localStorage.removeItem("nic-lab-job");
         restoreLastJob();
-        notify(job.message||"The saved experiment did not complete.",true);
+        notify(serverText(job.message)||t("experiment.savedNotComplete"),true);
       }
     }).catch(function(err){
       state.jobRestoreBusy=false;
@@ -1812,7 +2058,7 @@
           if(localStorage.getItem("nic-lab-job")===jobId)localStorage.removeItem("nic-lab-job");
           restoreLastJob();
         }else{
-          setStudyStatus("Reconnecting to saved experiment");
+          setStudyStatus("experiment.reconnectingSaved");
           window.setTimeout(function(){if(epoch===state.jobEpoch&&state.activeJobId===jobId)restoreStoredJob(jobId,epoch);},800);
         }
       }
@@ -1838,6 +2084,8 @@
   async function initialize() {
     try {
       wireNavigation();
+      wireLanguageSwitcher();
+      initLanguage();
       wireLandscapeToggle();
       applyLandscapeModeUI();
       wireSimToggle();
@@ -1854,7 +2102,7 @@
       restoreLastSimulation();
       window.addEventListener("resize",function(){clearTimeout(state.resizeTimer);state.resizeTimer=setTimeout(resizeCanvases,120);});
     } catch(err) {
-      document.body.innerHTML='<main class="fatal"><h1>NIC Lab could not connect.</h1><p>'+escapeHtml(err.message)+'</p><p>Start the local server with <code>python app.py</code>.</p></main>';
+      document.body.innerHTML='<main class="fatal"><h1>'+escapeHtml(t("common.fatalTitle"))+'</h1><p>'+escapeHtml(err.message)+'</p><p>'+escapeHtml(t("common.fatalStart"))+' <code>python app.py</code>.</p></main>';
     }
   }
   initialize();

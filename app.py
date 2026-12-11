@@ -467,6 +467,20 @@ def sim3d_file(request: Request):
     return frontend_file("sim3d.js", "text/javascript", request)
 
 
+# I18N I1: static language packs. English is built into the page/JS;
+# Hindi/Kannada packs are lazy-fetched only when chosen. A pack that has
+# not shipped yet must 404 cleanly (the frontend then stays in English)
+# instead of falling through to the SPA index.html below. Versioned
+# (?v=) requests get the same immutable cache policy as other assets.
+@page_router.get("/i18n/{code}.json")
+def i18n_pack(code: str, request: Request):
+    if code not in ("en", "hi", "kn"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not (WEB / "i18n" / f"{code}.json").is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+    return frontend_file(f"i18n/{code}.json", "application/json", request)
+
+
 app.include_router(page_router)
 
 api_router = APIRouter(prefix="/api/v1")

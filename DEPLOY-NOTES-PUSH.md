@@ -50,3 +50,13 @@ The empty private repo must be created outside the connector — e.g. the parent
 - Confirmed commit: 33fcfab3b5173748a6f849ac4ecfaf9415605b70 ("NIC AAT Fix E: drain in-flight sim batch on Pause so Step is exactly +1").
 - Verified on GitHub: list_commits head = 33fcfab3...; get_file_contents frontend/app.js byte-identical to local (pauseSimulation ×2, drain ×18).
 - Sync record appended (3 entries). Render redeploy check left to parent agent.
+
+## Perf wave push — 2026-12-11
+
+- Commit: `4fc94e2ee7b73dac62955abf88dcb137d01b779b` on `main` (https://github.com/namankrag/nic-aat-fixed)
+- Message: "NIC AAT perf: smooth playback (batch 32 + adaptive prefetch + time-based clock), immutable caching, lazy 3D, Singapore region"
+- Local commits included: 97f1cf4 (P1-B), d0cfb91 (P1-D), 010de1a (P2-INDEX), 1e8d501 (P1-A), ea22816 (P2-LAZY), plus uncommitted DEPLOY-NOTES-PUSH.md content.
+- Files: 60 UTF-8 files, 1,173,660 bytes; 7 PNG screenshots excluded (push_files rejects non-UTF-8); sync metadata excluded.
+- Pre-push: remote head 33fcfab3 matched sync record (3 entries); 5 new WAVEP*-NOTES-PERF.md confirmed absent remotely; no divergence.
+- Verified on GitHub: head is 4fc94e2e; frontend/app.js (adaptive threshold), render.yaml (region: singapore), frontend/index.html (app.js?v=3.4) byte-identical to local.
+- Sync record now 4 entries. Render redeploy check left to parent (Oregon nic-aat + Singapore nic-aat-sg auto-deploy from this repo).
